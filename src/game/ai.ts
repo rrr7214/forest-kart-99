@@ -53,13 +53,13 @@ export function computeCpuInput(
     const dx = other.x - kart.x;
     const dy = other.y - kart.y;
     const d = Math.hypot(dx, dy);
-    if (d < 48 && d > 1) {
+    if (d < 64 && d > 1) {
       const forwardDot = (dx / d) * fx + (dy / d) * fy;
-      if (forwardDot > 0.65) {
+      if (forwardDot > 0.6) {
         const sideCross = fx * dy - fy * dx;
-        aimX += (sideCross >= 0 ? -ny : ny) * 26;
-        aimY += (sideCross >= 0 ? nx : -nx) * 26;
-        throttle = 0.84;
+        aimX += (sideCross >= 0 ? -ny : ny) * 34;
+        aimY += (sideCross >= 0 ? nx : -nx) * 34;
+        if (!kart.isPlayer) throttle = 0.84;
         break;
       }
     }

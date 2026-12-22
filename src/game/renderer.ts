@@ -1174,7 +1174,8 @@ export class GameRenderer {
       ctx.rect(fx + 2, fy + 2, fw - 4, fh - 4);
       ctx.clip();
       const blink = Math.sin(state.animTime * 1.9) > 0.97;
-      drawAnimalFace(ctx, p1.character, fx + fw * 0.5, fy + fh * 0.52, 40, p1.steerInput, {
+      // Front-facing dashboard camera: driver steering right turns toward their right (screen left = -steerInput)
+      drawAnimalFace(ctx, p1.character, fx + fw * 0.5, fy + fh * 0.52, 40, -p1.steerInput, {
         blink,
         boosting: p1.boostTimer > 0,
         dizzy: p1.hitFlashTimer > 0,

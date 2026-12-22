@@ -679,7 +679,7 @@ export class GameEngine {
     this.throttleHoldTimeInCountdown = 0;
     this.audio.playSignal(false);
     this.audio.setFinalLapMode(false);
-    this.audio.startBgm('race');
+    this.audio.startRaceBgm(this.getCurrentGeometry().def.theme);
   }
 
   private setupRace(): void {
@@ -720,8 +720,8 @@ export class GameEngine {
     ): KartState => {
       const row = Math.floor(gridIdx / 2);
       const col = gridIdx % 2 === 0 ? -1 : 1;
-      const backDist = 28 + row * 30;
-      const sideOffset = col * 19;
+      const backDist = 28 + row * 42;
+      const sideOffset = col * 22;
       const baseSkill = cpuSkillTiers[gridIdx % cpuSkillTiers.length];
       return {
         id,
@@ -1045,7 +1045,7 @@ export class GameEngine {
         if (kart.isPlayer) this.audio.playBump(intensity);
       },
       onKartHit: (a: KartState, b: KartState, intensity: number) => {
-        if (a.isPlayer || b.isPlayer) this.audio.playBump(intensity);
+        if (a.isPlayer || b.isPlayer) this.audio.playKartHit(intensity);
       },
       onMoundBounce: (kart: KartState) => {
         if (kart.isPlayer) this.audio.playBump(0.5);

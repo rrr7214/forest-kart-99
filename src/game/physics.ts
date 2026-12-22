@@ -8,6 +8,7 @@ import {
 import { findNearestTrackPoint } from './tracks';
 
 export const KART_RADIUS = 13;
+export const KART_BODY_COLLISION_RADIUS = 18;
 
 export interface ClassSpec {
   baseTopSpeed: number;
@@ -516,7 +517,7 @@ export function resolveKartCollisions(
   particles: Particle[],
   callbacks: PhysicsCallbacks,
 ): void {
-  const minDist = KART_RADIUS * 2;
+  const minDist = KART_BODY_COLLISION_RADIUS * 2;
   for (let i = 0; i < karts.length; i++) {
     for (let j = i + 1; j < karts.length; j++) {
       const a = karts[i];
@@ -527,28 +528,36 @@ export function resolveKartCollisions(
       if (dist < minDist) {
         const nx = dist > 0.001 ? dx / dist : 1;
         const ny = dist > 0.001 ? dy / dist : 0;
-        const overlap = (minDist - dist) * 0.5;
-        a.x -= nx * overlap;
-        a.y -= ny * overlap;
-        b.x += nx * overlap;
-        b.y += ny * overlap;
+        // Hero weight advantage for player karts so bumping CPUs feels punchy & empowering
+        const shareA = a.isPlayer && !b.isPlayer ? 0.34 : !a.isPlayer && b.isPlayer ? 0.66 : 0.5;
+        const shareB = 1 - shareA;
+        const overlap = minDist - dist;
+        a.x -= nx * overlap * shareA;
+        a.y -= ny * overlap * shareA;
+        b.x += nx * overlap * shareB;
+        b.y += ny * overlap * shareB;
 
         const rvx = b.vx - a.vx;
         const rvy = b.vy - a.vy;
         const velAlongNormal = rvx * nx + rvy * ny;
         if (velAlongNormal < 0) {
-          const impulse = -(1 + 0.65) * velAlongNormal * 0.5;
-          a.vx -= impulse * nx;
-          a.vy -= impulse * ny;
-          b.vx += impulse * nx;
-          b.vy += impulse * ny;
+          const closingSpeed = -velAlongNormal;
+          const totalImpulse = Math.max(48, (1 + 0.8) * closingSpeed);
+          a.vx -= totalImpulse * shareA * nx;
+          a.vy -= totalImpulse * shareA * ny;
+          b.vx += totalImpulse * shareB * nx;
+          b.vy += totalImpulse * shareB * ny;
 
-          const impact = Math.abs(velAlongNormal);
-          if (impact > 40) {
-            a.hitFlashTimer = 0.08;
-            b.hitFlashTimer = 0.08;
-            callbacks.onKartHit?.(a, b, Math.min(1, impact / 180));
-            spawnSparkParticles(particles, (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 6);
+          if (closingSpeed > 12) {
+            a.hitFlashTimer = 0.1;
+            b.hitFlashTimer = 0.1;
+            if (closingSpeed > 38) {
+              if (a.zOffset === 0) a.vz = 24;
+              if (b.zOffset === 0) b.vz = 24;
+            }
+            const intensity = Math.max(0.45, Math.min(1, (closingSpeed + 25) / 145));
+            callbacks.onKartHit?.(a, b, intensity);
+            spawnSparkParticles(particles, (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 8);
           }
         }
       }
