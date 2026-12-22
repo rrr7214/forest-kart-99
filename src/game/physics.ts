@@ -18,21 +18,21 @@ export interface ClassSpec {
 
 export const CLASS_SPECS: Record<CcClass, ClassSpec> = {
   '50cc': {
-    baseTopSpeed: 192,
-    accel: 235,
-    turnRate: 3.35,
+    baseTopSpeed: 196,
+    accel: 255,
+    turnRate: 3.55,
     cpuSpeedScale: 0.86,
   },
   '80cc': {
-    baseTopSpeed: 230,
-    accel: 280,
-    turnRate: 3.55,
+    baseTopSpeed: 234,
+    accel: 305,
+    turnRate: 3.78,
     cpuSpeedScale: 0.94,
   },
   '100cc': {
-    baseTopSpeed: 266,
-    accel: 325,
-    turnRate: 3.75,
+    baseTopSpeed: 270,
+    accel: 350,
+    turnRate: 3.98,
     cpuSpeedScale: 1.01,
   },
 };
@@ -42,11 +42,21 @@ export interface PhysicsCallbacks {
   onKartHit?: (a: KartState, b: KartState, intensity: number) => void;
   onLapComplete?: (kart: KartState, lapTimeMs: number) => void;
   onMoundBounce?: (kart: KartState) => void;
+  onHop?: (kart: KartState) => void;
+  onBoost?: (kart: KartState, level: 1 | 2) => void;
 }
 
 export interface KartControlInput {
   throttle: number; // -1..1
   steer: number; // -1..1
+  drift?: boolean;
+}
+
+function normalizeAngle(a: number): number {
+  let angle = a;
+  while (angle > Math.PI) angle -= Math.PI * 2;
+  while (angle < -Math.PI) angle += Math.PI * 2;
+  return angle;
 }
 
 export function stepKartPhysics(
@@ -61,11 +71,22 @@ export function stepKartPhysics(
   callbacks: PhysicsCallbacks,
 ): void {
   const spec = CLASS_SPECS[ccClass];
-  const maxSpeed =
+
+  // Manage boost timer
+  if (kart.boostTimer > 0) {
+    kart.boostTimer = Math.max(0, kart.boostTimer - dt);
+    if (kart.boostTimer === 0) {
+      kart.boostStrength = 1.0;
+    }
+  }
+  const activeBoostMult = kart.boostTimer > 0 ? kart.boostStrength : 1.0;
+
+  const baseMaxSpeed =
     spec.baseTopSpeed *
     kart.character.topSpeedMod *
     (kart.isPlayer ? 1.0 : spec.cpuSpeedScale * kart.aiSkill);
-  const accel = spec.accel * kart.character.accelMod;
+  const maxSpeed = baseMaxSpeed * activeBoostMult;
+  const accel = spec.accel * kart.character.accelMod * (kart.boostTimer > 0 ? 1.45 : 1.0);
 
   if (kart.hitFlashTimer > 0) {
     kart.hitFlashTimer = Math.max(0, kart.hitFlashTimer - dt);
@@ -74,18 +95,23 @@ export function stepKartPhysics(
     kart.rankPopupTimer = Math.max(0, kart.rankPopupTimer - dt);
   }
 
-  // Vertical bounce physics (e.g. dirt mounds)
+  // Vertical bounce physics (dirt mounds & drift hop)
   if (kart.zOffset > 0 || kart.vz !== 0) {
     kart.zOffset += kart.vz * dt;
-    kart.vz -= 290 * dt;
+    kart.vz -= 340 * dt;
     if (kart.zOffset <= 0) {
       kart.zOffset = 0;
       kart.vz = 0;
     }
   }
 
-  // Smooth steer input for visual face turning
-  kart.steerInput += (input.steer - kart.steerInput) * Math.min(1, dt * 14);
+  // Progressive analog-feel steering smoothing:
+  // Fast snap back to center / counter-steer, smooth progressive turn-in
+  const isCounterOrRelease =
+    Math.abs(input.steer) < 0.05 || input.steer * kart.steerInput < 0;
+  const steerLerpRate = isCounterOrRelease ? 22 : 12.5;
+  kart.steerInput += (input.steer - kart.steerInput) * Math.min(1, dt * steerLerpRate);
+  kart.throttleAmount += (input.throttle - kart.throttleAmount) * Math.min(1, dt * 12);
 
   const prevX = kart.x;
   const prevY = kart.y;
@@ -98,10 +124,62 @@ export function stepKartPhysics(
   let vForward = kart.vx * fx + kart.vy * fy;
   let vLateral = kart.vx * rx + kart.vy * ry;
 
-  // Steering scales with speed (reverse flips steering)
-  const speedRatio = Math.min(1, Math.abs(vForward) / 90);
+  // Drift hop initiation & release logic
+  const wantsDrift = Boolean(input.drift);
+  if (wantsDrift && !kart.isDrifting && vForward > 95 && Math.abs(input.steer) > 0.18) {
+    kart.isDrifting = true;
+    kart.driftDir = input.steer > 0 ? 1 : -1;
+    kart.driftCharge = 0;
+    if (kart.zOffset === 0) {
+      kart.vz = 56;
+      callbacks.onHop?.(kart);
+    }
+  } else if (kart.isDrifting) {
+    if (!wantsDrift || vForward < 70) {
+      if (kart.driftCharge >= 1.1) {
+        kart.boostTimer = 0.85;
+        kart.boostStrength = 1.27;
+        callbacks.onBoost?.(kart, 2);
+        spawnBoostBurst(particles, kart.x - fx * 12, kart.y - fy * 12, fx, fy, '#ff9f1a');
+      } else if (kart.driftCharge >= 0.45) {
+        kart.boostTimer = 0.52;
+        kart.boostStrength = 1.18;
+        callbacks.onBoost?.(kart, 1);
+        spawnBoostBurst(particles, kart.x - fx * 12, kart.y - fy * 12, fx, fy, '#48dbfb');
+      }
+      kart.isDrifting = false;
+      kart.driftDir = 0;
+      kart.driftCharge = 0;
+    }
+  }
+
+  // Steering & Drift angular dynamics
+  const speedRatio = Math.min(1, Math.abs(vForward) / 82);
   const steerDir = vForward >= -15 ? 1 : -1;
-  kart.heading += input.steer * spec.turnRate * (0.28 + 0.72 * speedRatio) * steerDir * dt;
+
+  // Trail-braking turn-in bonus when easing off throttle into tight hairpins
+  const trailBrakeBonus = input.throttle <= 0 && vForward > 80 ? 1.14 : 1.0;
+
+  let angularVel = 0;
+  if (kart.isDrifting && kart.driftDir !== 0) {
+    // Base drift turn in driftDir, modulated by player's stick/arrow input
+    // Steering into drift tightens corner; steering opposite widens line cleanly
+    const mod = input.steer * kart.driftDir; // +1 = tighten, -1 = widen, 0 = neutral slide
+    const driftTurnFactor = 0.82 + mod * 0.44;
+    angularVel = kart.driftDir * spec.turnRate * driftTurnFactor * speedRatio;
+    // Kick tail outward for authentic slip angle
+    vLateral -= kart.driftDir * 135 * dt;
+    kart.driftCharge += dt * (0.85 + Math.max(0, mod) * 0.45);
+  } else {
+    angularVel =
+      kart.steerInput * spec.turnRate * (0.34 + 0.66 * speedRatio) * trailBrakeBonus * steerDir;
+  }
+
+  kart.heading += angularVel * dt;
+
+  // Smooth visual body roll
+  const targetRoll = Math.max(-1, Math.min(1, (angularVel / 4.2) * (vForward / 180)));
+  kart.bodyRoll += (targetRoll - kart.bodyRoll) * Math.min(1, dt * 12);
 
   // Recompute basis after heading update
   const nfx = Math.cos(kart.heading);
@@ -111,106 +189,178 @@ export function stepKartPhysics(
 
   // Acceleration / braking / reverse
   if (input.throttle > 0) {
-    vForward += accel * input.throttle * dt;
+    // Snappier low-end launch torque
+    const lowEndBoost = vForward < maxSpeed * 0.45 ? 1.18 : 1.0;
+    vForward += accel * lowEndBoost * input.throttle * dt;
   } else if (input.throttle < 0) {
-    if (vForward > 10) {
-      vForward -= accel * 1.45 * dt;
+    if (vForward > 12) {
+      vForward -= accel * 1.65 * dt;
     } else {
-      vForward -= accel * 0.65 * dt;
+      vForward -= accel * 0.72 * dt;
     }
   } else {
-    // Rolling drag
-    vForward *= Math.exp(-1.55 * dt);
+    // Smooth coasting drag
+    vForward *= Math.exp(-1.35 * dt);
   }
 
-  // Clamp forward/reverse speed
-  const reverseMax = -maxSpeed * 0.35;
+  // Clamp forward/reverse speed (soft decay when boost ends so momentum carries nicely)
+  const reverseMax = -baseMaxSpeed * 0.36;
   if (vForward > maxSpeed) {
-    vForward += (maxSpeed - vForward) * Math.min(1, dt * 6);
+    vForward += (maxSpeed - vForward) * Math.min(1, dt * 5.2);
   } else if (vForward < reverseMax) {
     vForward = reverseMax;
   }
 
   // Surface grip & lateral drift damping
+  const nearestPre = findNearestTrackPoint(geom, kart.x, kart.y);
+  const halfTrack = geom.def.trackWidth * 0.5;
+  const onCurb = nearestPre.distance > halfTrack - KART_RADIUS * 1.55;
+
   const effectiveGrip = Math.min(0.98, geom.def.grip * kart.character.gripMod);
-  // Higher grip = stronger damping of lateral velocity
-  const lateralDamp =
+  let lateralDamp =
     geom.def.surface === 'ice'
-      ? 2.4 + effectiveGrip * 2.1
+      ? 2.5 + effectiveGrip * 2.2
       : geom.def.surface === 'dirt'
-        ? 4.6 + effectiveGrip * 4.5
-        : 6.2 + effectiveGrip * 7.2;
+        ? 4.8 + effectiveGrip * 4.6
+        : 6.8 + effectiveGrip * 7.6;
+
+  if (kart.isDrifting) {
+    lateralDamp *= 0.62;
+  }
 
   vLateral *= Math.exp(-lateralDamp * dt);
 
-  // Subtle cornering scrub when drifting hard
   const slipAmount = Math.abs(vLateral);
-  kart.skidIntensity = Math.min(1, slipAmount / 85);
-  if (slipAmount > 35 && Math.abs(vForward) > 60) {
-    vForward *= Math.exp(-0.38 * dt);
+  kart.skidIntensity = Math.min(1, (slipAmount + (kart.isDrifting ? 35 : 0)) / 85);
+
+  // Automatic natural corner drift charge for 4-key players not using hop button
+  if (!kart.isDrifting && kart.isPlayer) {
+    if (slipAmount > 38 && vForward > 125) {
+      kart.driftCharge = Math.min(0.8, kart.driftCharge + dt * 0.65);
+    } else if (slipAmount < 20) {
+      if (kart.driftCharge >= 0.52 && kart.boostTimer <= 0) {
+        kart.boostTimer = 0.36;
+        kart.boostStrength = 1.14;
+        callbacks.onBoost?.(kart, 1);
+        spawnBoostBurst(particles, kart.x - nfx * 12, kart.y - nfy * 12, nfx, nfy, '#48dbfb');
+      }
+      kart.driftCharge = Math.max(0, kart.driftCharge - dt * 1.8);
+    }
+  }
+
+  // Minimal cornering speed loss so carving feels fast and exhilarating
+  if (slipAmount > 42 && Math.abs(vForward) > 70 && !kart.isDrifting) {
+    vForward *= Math.exp(-0.22 * dt);
+  }
+  if (onCurb && vForward > 120 && geom.def.surface !== 'ice') {
+    // Subtle curb rumble vibration
+    vForward *= Math.exp(-0.15 * dt);
   }
 
   kart.vx = nfx * vForward + nrx * vLateral;
   kart.vy = nfy * vForward + nry * vLateral;
   kart.speed = Math.hypot(kart.vx, kart.vy);
+  kart.wheelSpin += (vForward * dt) / 5.5;
 
   kart.x += kart.vx * dt;
   kart.y += kart.vy * dt;
 
-  // Tire smoke & skid marks when drifting or on dirt
-  if ((slipAmount > 34 || (geom.def.surface === 'dirt' && kart.speed > 135)) && kart.speed > 65) {
+  // Boost flame exhaust particles
+  if (kart.boostTimer > 0 && Math.random() < 0.85) {
+    const flameColor = kart.boostStrength > 1.22 ? '#ff9f1a' : '#48dbfb';
+    for (const side of [-4.2, 4.2]) {
+      particles.push({
+        x: kart.x - nfx * 14 + nrx * side,
+        y: kart.y - nfy * 14 + nry * side,
+        vx: -nfx * 95 + (Math.random() - 0.5) * 18,
+        vy: -nfy * 95 + (Math.random() - 0.5) * 18,
+        size: 3.4 + Math.random() * 2.4,
+        alpha: 0.95,
+        life: 0,
+        maxLife: 0.14 + Math.random() * 0.08,
+        color: flameColor,
+        shape: 'flame',
+        rotation: kart.heading,
+      });
+    }
+  }
+
+  // Drift charge sparks at rear wheels
+  if (kart.driftCharge >= 0.45 && (kart.isDrifting || slipAmount > 34)) {
+    const isSuper = kart.driftCharge >= 1.1;
+    const sparkColor = isSuper ? '#ffa801' : '#00d8d6';
+    if (Math.random() < 0.75) {
+      const side = (kart.driftDir || (vLateral > 0 ? -1 : 1)) * 7;
+      particles.push({
+        x: kart.x - nfx * 10 + nrx * side,
+        y: kart.y - nfy * 10 + nry * side,
+        vx: -nfx * 55 + nrx * side * 4 + (Math.random() - 0.5) * 40,
+        vy: -nfy * 55 + nry * side * 4 + (Math.random() - 0.5) * 40,
+        size: isSuper ? 3.2 : 2.5,
+        alpha: 1,
+        life: 0,
+        maxLife: 0.18 + Math.random() * 0.1,
+        color: sparkColor,
+        shape: 'spark',
+      });
+    }
+  }
+
+  // Tire smoke & skid marks when drifting or sliding
+  if ((kart.isDrifting || slipAmount > 32 || (geom.def.surface === 'dirt' && kart.speed > 130)) && kart.speed > 65) {
     const smokeColor =
       geom.def.surface === 'dirt'
-        ? 'rgba(195, 145, 95, 0.7)'
+        ? 'rgba(198, 148, 96, 0.72)'
         : geom.def.surface === 'ice'
-          ? 'rgba(235, 248, 255, 0.75)'
-          : 'rgba(245, 245, 245, 0.75)';
+          ? 'rgba(235, 248, 255, 0.78)'
+          : 'rgba(248, 250, 252, 0.72)';
 
-    if (Math.random() < 0.65) {
+    if (Math.random() < 0.7) {
       particles.push({
-        x: kart.x - nfx * 9 + (Math.random() - 0.5) * 8,
-        y: kart.y - nfy * 9 + (Math.random() - 0.5) * 8,
-        vx: -kart.vx * 0.12 + (Math.random() - 0.5) * 24,
-        vy: -kart.vy * 0.12 + (Math.random() - 0.5) * 24,
-        size: 3 + Math.random() * 4,
-        alpha: 0.7,
+        x: kart.x - nfx * 10 + (Math.random() - 0.5) * 9,
+        y: kart.y - nfy * 10 + (Math.random() - 0.5) * 9,
+        vx: -kart.vx * 0.12 + (Math.random() - 0.5) * 26,
+        vy: -kart.vy * 0.12 + (Math.random() - 0.5) * 26,
+        size: 3.2 + Math.random() * 4.2,
+        alpha: 0.68,
         life: 0,
-        maxLife: 0.28 + Math.random() * 0.2,
+        maxLife: 0.3 + Math.random() * 0.2,
         color: smokeColor,
+        shape: 'circle',
       });
     }
 
-    if (slipAmount > 42 && skids.length < 420) {
+    if ((kart.isDrifting || slipAmount > 38) && skids.length < 520) {
       const rearX = kart.x - nfx * 8;
       const rearY = kart.y - nfy * 8;
       const prevRearX = prevX - nfx * 8;
       const prevRearY = prevY - nfy * 8;
       const skidColor =
         geom.def.surface === 'dirt'
-          ? 'rgba(90, 52, 24, 0.28)'
+          ? 'rgba(88, 50, 22, 0.30)'
           : geom.def.surface === 'ice'
-            ? 'rgba(210, 235, 255, 0.35)'
-            : 'rgba(35, 35, 40, 0.24)';
+            ? 'rgba(215, 240, 255, 0.38)'
+            : 'rgba(28, 30, 36, 0.26)';
       skids.push({
-        x1: prevRearX + nrx * 5,
-        y1: prevRearY + nry * 5,
-        x2: rearX + nrx * 5,
-        y2: rearY + nry * 5,
+        x1: prevRearX + nrx * 5.5,
+        y1: prevRearY + nry * 5.5,
+        x2: rearX + nrx * 5.5,
+        y2: rearY + nry * 5.5,
         alpha: 0.35,
         color: skidColor,
       });
       skids.push({
-        x1: prevRearX - nrx * 5,
-        y1: prevRearY - nry * 5,
-        x2: rearX - nrx * 5,
-        y2: rearY - nry * 5,
+        x1: prevRearX - nrx * 5.5,
+        y1: prevRearY - nry * 5.5,
+        x2: rearX - nrx * 5.5,
+        y2: rearY - nry * 5.5,
         alpha: 0.35,
         color: skidColor,
       });
     }
   }
 
-  // Track barrier containment (prevents ever getting stuck outside)
+  // Track barrier containment with smooth wall-gliding alignment assist
   const nearest = findNearestTrackPoint(geom, kart.x, kart.y);
   const maxOffset = geom.def.trackWidth * 0.5 - KART_RADIUS;
   if (nearest.distance > maxOffset) {
@@ -220,20 +370,29 @@ export function stepKartPhysics(
     const nx = dx / dist;
     const ny = dy / dist;
 
-    // Push cleanly back inside track boundary
     kart.x = nearest.point.x + nx * maxOffset;
     kart.y = nearest.point.y + ny * maxOffset;
 
     const vn = kart.vx * nx + kart.vy * ny;
     if (vn > 0) {
-      kart.vx -= 1.35 * vn * nx;
-      kart.vy -= 1.35 * vn * ny;
-      kart.vx *= 0.82;
-      kart.vy *= 0.82;
-      if (vn > 45) {
-        kart.hitFlashTimer = 0.12;
+      // Soft restitution so karts glide along barriers instead of ping-ponging
+      kart.vx -= 1.24 * vn * nx;
+      kart.vy -= 1.24 * vn * ny;
+      kart.vx *= 0.9;
+      kart.vy *= 0.9;
+
+      // Gently guide heading along track tangent when scraping wall
+      const tDot = Math.cos(kart.heading) * nearest.tangent.x + Math.sin(kart.heading) * nearest.tangent.y;
+      if (tDot > 0.15) {
+        const tangentAngle = Math.atan2(nearest.tangent.y, nearest.tangent.x);
+        const diff = normalizeAngle(tangentAngle - kart.heading);
+        kart.heading += diff * Math.min(1, dt * 7.5);
+      }
+
+      if (vn > 48) {
+        kart.hitFlashTimer = 0.11;
         callbacks.onWallHit?.(kart, Math.min(1, vn / 180));
-        spawnSparkParticles(particles, kart.x + nx * KART_RADIUS, kart.y + ny * KART_RADIUS, 4);
+        spawnSparkParticles(particles, kart.x + nx * KART_RADIUS, kart.y + ny * KART_RADIUS, 5);
       }
     }
   }
@@ -245,10 +404,10 @@ export function stepKartPhysics(
       const dy = kart.y - obs.y;
       const d = Math.hypot(dx, dy);
       if (d < obs.radius + KART_RADIUS * 0.6) {
-        kart.vx *= Math.exp(-3.5 * dt);
-        kart.vy *= Math.exp(-3.5 * dt);
+        kart.vx *= Math.exp(-3.0 * dt);
+        kart.vy *= Math.exp(-3.0 * dt);
         if (kart.zOffset === 0 && kart.speed > 75) {
-          kart.vz = 58;
+          kart.vz = 64;
           callbacks.onMoundBounce?.(kart);
           spawnDustBurst(particles, kart.x, kart.y);
         }
@@ -280,12 +439,13 @@ export function stepKartPhysics(
         kart.y = cy + ny * minDist;
         const vn = kart.vx * nx + kart.vy * ny;
         if (vn < 0) {
-          kart.vx -= 1.4 * vn * nx;
-          kart.vy -= 1.4 * vn * ny;
-          kart.vx *= 0.84;
-          kart.vy *= 0.84;
+          kart.vx -= 1.32 * vn * nx;
+          kart.vy -= 1.32 * vn * ny;
+          kart.vx *= 0.87;
+          kart.vy *= 0.87;
           if (Math.abs(vn) > 35) {
             callbacks.onWallHit?.(kart, Math.min(1, Math.abs(vn) / 160));
+            spawnSparkParticles(particles, cx + nx * 6, cy + ny * 6, 4);
           }
         }
       }
@@ -304,20 +464,19 @@ export function stepKartPhysics(
       kart.y = obs.y + ny * minDist;
       const vn = kart.vx * nx + kart.vy * ny;
       if (vn < 0) {
-        kart.vx -= 1.4 * vn * nx;
-        kart.vy -= 1.4 * vn * ny;
-        kart.vx *= 0.8;
-        kart.vy *= 0.8;
+        kart.vx -= 1.35 * vn * nx;
+        kart.vy -= 1.35 * vn * ny;
+        kart.vx *= 0.84;
+        kart.vy *= 0.84;
         if (Math.abs(vn) > 35) {
           kart.hitFlashTimer = 0.1;
           callbacks.onWallHit?.(kart, Math.min(1, Math.abs(vn) / 160));
-          spawnSparkParticles(particles, obs.x + nx * obs.radius, obs.y + ny * obs.radius, 4);
+          spawnSparkParticles(particles, obs.x + nx * obs.radius, obs.y + ny * obs.radius, 5);
         }
       }
     }
   }
 
-  // Waypoint & Lap progression
   updateWaypointProgress(kart, geom, raceElapsedMs, callbacks);
 }
 
@@ -333,7 +492,6 @@ function updateWaypointProgress(
   const targetWp = wps[kart.nextWaypoint];
   const dist = Math.hypot(kart.x - targetWp.x, kart.y - targetWp.y);
 
-  // Generous capture radius based on trackWidth so wide corners always register
   const captureRadius = geom.def.trackWidth * 0.92;
   if (dist < captureRadius) {
     const reachedIdx = kart.nextWaypoint;
@@ -343,7 +501,6 @@ function updateWaypointProgress(
 
     kart.nextWaypoint = (reachedIdx + 1) % numWp;
 
-    // Crossing waypoint 0 after passing halfway completes a lap
     if (reachedIdx === 0 && kart.passedHalfway) {
       kart.passedHalfway = false;
       const lapTimeMs = Math.max(500, raceElapsedMs - kart.currentLapStartMs);
@@ -393,11 +550,11 @@ export function resolveKartCollisions(
           b.vy += impulse * ny;
 
           const impact = Math.abs(velAlongNormal);
-          if (impact > 40) {
+          if (impact > 38) {
             a.hitFlashTimer = 0.08;
             b.hitFlashTimer = 0.08;
             callbacks.onKartHit?.(a, b, Math.min(1, impact / 180));
-            spawnSparkParticles(particles, (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 5);
+            spawnSparkParticles(particles, (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 6);
           }
         }
       }
@@ -407,11 +564,9 @@ export function resolveKartCollisions(
 
 export function computeKartProgressScore(kart: KartState, geom: TrackGeometry): number {
   if (kart.finished) {
-    // Finished karts rank above unfinished; earlier finishTimeMs = higher score
     return 1_000_000_000 - kart.finishTimeMs;
   }
   const numWp = geom.waypoints.length;
-  // Waypoints completed in current lap (nextWaypoint === 0 means just before 0, i.e. 15/16)
   const wpCompleted = kart.nextWaypoint === 0 ? numWp : kart.nextWaypoint - 1;
   const target = geom.waypoints[kart.nextWaypoint];
   const distToNext = Math.hypot(kart.x - target.x, kart.y - target.y);
@@ -427,38 +582,68 @@ export function updateRaceRanks(karts: KartState[], geom: TrackGeometry): void {
   });
 }
 
+export function spawnBoostBurst(
+  particles: Particle[],
+  x: number,
+  y: number,
+  fx: number,
+  fy: number,
+  color: string,
+): void {
+  for (let i = 0; i < 10; i++) {
+    const spread = (Math.random() - 0.5) * 0.9;
+    const baseAngle = Math.atan2(-fy, -fx) + spread;
+    const spd = 75 + Math.random() * 110;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(baseAngle) * spd,
+      vy: Math.sin(baseAngle) * spd,
+      size: 3.2 + Math.random() * 2.8,
+      alpha: 1,
+      life: 0,
+      maxLife: 0.2 + Math.random() * 0.12,
+      color: i % 3 === 0 ? '#ffffff' : color,
+      shape: 'flame',
+      rotation: baseAngle + Math.PI,
+    });
+  }
+}
+
 function spawnSparkParticles(particles: Particle[], x: number, y: number, count: number): void {
   for (let i = 0; i < count; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const spd = 40 + Math.random() * 85;
+    const spd = 50 + Math.random() * 95;
     particles.push({
       x,
       y,
       vx: Math.cos(angle) * spd,
       vy: Math.sin(angle) * spd,
-      size: 2.2 + Math.random() * 2,
+      size: 2.5 + Math.random() * 2.2,
       alpha: 1,
       life: 0,
-      maxLife: 0.18 + Math.random() * 0.12,
+      maxLife: 0.18 + Math.random() * 0.14,
       color: i % 2 === 0 ? '#ffeaa7' : '#ffffff',
+      shape: 'spark',
     });
   }
 }
 
 function spawnDustBurst(particles: Particle[], x: number, y: number): void {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const spd = 25 + Math.random() * 45;
+    const spd = 25 + Math.random() * 52;
     particles.push({
       x,
       y,
       vx: Math.cos(angle) * spd,
       vy: Math.sin(angle) * spd,
-      size: 4 + Math.random() * 3,
-      alpha: 0.85,
+      size: 4.5 + Math.random() * 3.2,
+      alpha: 0.88,
       life: 0,
-      maxLife: 0.3 + Math.random() * 0.15,
-      color: 'rgba(186, 130, 78, 0.85)',
+      maxLife: 0.32 + Math.random() * 0.16,
+      color: 'rgba(196, 140, 86, 0.88)',
+      shape: 'circle',
     });
   }
 }

@@ -99,10 +99,18 @@ export interface KartState {
   vx: number;
   vy: number;
   heading: number; // Radians
-  steerInput: number; // -1..1
+  steerInput: number; // -1..1 smoothed steering
   speed: number;
-  zOffset: number; // Vertical bounce (for dirt mound / collisions)
+  zOffset: number; // Vertical bounce (for dirt mound / drift hop)
   vz: number;
+  wheelSpin: number; // Cumulative wheel rotation phase
+  bodyRoll: number; // -1..1 visual lean
+  throttleAmount: number; // -1..1 smoothed throttle/brake
+  isDrifting: boolean;
+  driftDir: -1 | 0 | 1;
+  driftCharge: number; // Seconds charged for mini-turbo
+  boostTimer: number; // Active turbo duration
+  boostStrength: number; // Speed multiplier when boosting
   lap: number; // 1-based current lap
   nextWaypoint: number;
   passedHalfway: boolean;
@@ -121,6 +129,8 @@ export interface KartState {
   skidIntensity: number;
 }
 
+export type ParticleShape = 'circle' | 'spark' | 'flame' | 'ring';
+
 export interface Particle {
   x: number;
   y: number;
@@ -131,6 +141,8 @@ export interface Particle {
   life: number;
   maxLife: number;
   color: string;
+  shape?: ParticleShape;
+  rotation?: number;
 }
 
 export interface SkidMark {
@@ -179,11 +191,14 @@ export interface InputState {
   down: boolean;
   left: boolean;
   right: boolean;
+  drift: boolean;
   p2Up: boolean;
   p2Down: boolean;
   p2Left: boolean;
   p2Right: boolean;
+  p2Drift: boolean;
   mouseX: number;
   mouseY: number;
   mouseDown: boolean;
+  mouseRightDown: boolean;
 }

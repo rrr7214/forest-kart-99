@@ -13,7 +13,13 @@ import {
 import { computeCpuInput } from './ai';
 import { SoundEngine } from './audio';
 import { CHARACTERS, getCharacterById } from './characters';
-import { KartControlInput, resolveKartCollisions, stepKartPhysics, updateRaceRanks } from './physics';
+import {
+  KartControlInput,
+  resolveKartCollisions,
+  spawnBoostBurst,
+  stepKartPhysics,
+  updateRaceRanks,
+} from './physics';
 import { GameRenderer, RenderContextState } from './renderer';
 import {
   createPlayerSlot,
@@ -40,6 +46,7 @@ export class GameEngine {
   private audio = new SoundEngine();
   private storage: StorageData;
 
+  private pixelScale = 1;
   private screen: ScreenState = 'title';
   private mode: GameMode = 'grandprix';
   private roundIndex = 0;
@@ -62,6 +69,8 @@ export class GameEngine {
   private bannerTimer = 0;
   private bannerSpeedLines = false;
   private finishDelayTimer = -1;
+  private throttleHoldTimeInCountdown = 0;
+  private gamepadPauseHeld = false;
 
   private animTime = 0;
   private lastFrameTime = 0;
@@ -73,13 +82,16 @@ export class GameEngine {
     down: false,
     left: false,
     right: false,
+    drift: false,
     p2Up: false,
     p2Down: false,
     p2Left: false,
     p2Right: false,
-    mouseX: 0,
-    mouseY: 0,
+    p2Drift: false,
+    mouseX: 380,
+    mouseY: 360,
     mouseDown: false,
+    mouseRightDown: false,
   };
 
   constructor(canvas: HTMLCanvasElement) {
@@ -89,10 +101,31 @@ export class GameEngine {
     this.ctx = context;
     this.storage = loadStorage();
     this.audio.setMuted(this.storage.muted);
+    this.syncCanvasResolution();
     this.bindEvents();
   }
 
+  private syncCanvasResolution(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const cssScale = (rect.width || CANVAS_WIDTH) / CANVAS_WIDTH;
+    const targetScale = Math.min(2.5, Math.max(1.25, dpr * Math.max(1, cssScale)));
+    this.pixelScale = targetScale;
+
+    const targetW = Math.round(CANVAS_WIDTH * targetScale);
+    const targetH = Math.round(CANVAS_HEIGHT * targetScale);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+    this.ctx.setTransform(targetScale, 0, 0, targetScale, 0, 0);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'high';
+    this.renderer.setPixelScale(targetScale);
+  }
+
   public start(): void {
+    this.syncCanvasResolution();
     this.lastFrameTime = performance.now();
     const loop = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
@@ -130,7 +163,25 @@ export class GameEngine {
     };
   }
 
+  private togglePause(): void {
+    if (this.screen === 'racing') {
+      this.screen = 'paused';
+      this.audio.updateEngine(0, false);
+      this.audio.updateDrift(0, false);
+    } else if (this.screen === 'paused') {
+      this.screen = 'racing';
+    }
+  }
+
   private bindEvents(): void {
+    window.addEventListener('resize', () => {
+      this.syncCanvasResolution();
+    });
+
+    this.canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+
     window.addEventListener('keydown', (e) => {
       this.audio.unlock();
 
@@ -153,14 +204,8 @@ export class GameEngine {
       }
 
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-        if (this.screen === 'racing') {
-          this.screen = 'paused';
-          this.audio.updateEngine(0, false);
-          return;
-        } else if (this.screen === 'paused') {
-          this.screen = 'racing';
-          return;
-        }
+        this.togglePause();
+        return;
       }
 
       switch (e.code) {
@@ -180,6 +225,19 @@ export class GameEngine {
           this.input.right = true;
           e.preventDefault();
           break;
+        case 'Space':
+        case 'ShiftRight':
+        case 'KeyZ':
+          this.input.drift = true;
+          e.preventDefault();
+          break;
+        case 'ShiftLeft':
+          if (this.mode === 'versus_2p') {
+            this.input.p2Drift = true;
+          } else {
+            this.input.drift = true;
+          }
+          break;
         case 'KeyW':
           this.input.p2Up = true;
           break;
@@ -191,6 +249,10 @@ export class GameEngine {
           break;
         case 'KeyD':
           this.input.p2Right = true;
+          break;
+        case 'KeyQ':
+        case 'KeyE':
+          this.input.p2Drift = true;
           break;
       }
     });
@@ -209,6 +271,15 @@ export class GameEngine {
         case 'ArrowRight':
           this.input.right = false;
           break;
+        case 'Space':
+        case 'ShiftRight':
+        case 'KeyZ':
+          this.input.drift = false;
+          break;
+        case 'ShiftLeft':
+          this.input.drift = false;
+          this.input.p2Drift = false;
+          break;
         case 'KeyW':
           this.input.p2Up = false;
           break;
@@ -221,6 +292,10 @@ export class GameEngine {
         case 'KeyD':
           this.input.p2Right = false;
           break;
+        case 'KeyQ':
+        case 'KeyE':
+          this.input.p2Drift = false;
+          break;
       }
     });
 
@@ -231,21 +306,29 @@ export class GameEngine {
       const hit = this.renderer.buttons.find(
         (b) => pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h,
       );
-      this.hoverButtonId = hit ? hit.id : null;
+      const nextHover = hit ? hit.id : null;
+      if (nextHover !== this.hoverButtonId && nextHover !== null) {
+        this.audio.playHover();
+      }
+      this.hoverButtonId = nextHover;
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
       this.audio.unlock();
       if (e.button === 0) {
         this.input.mouseDown = true;
+        const pos = this.getCanvasCoords(e.clientX, e.clientY);
+        this.handleClick(pos.x, pos.y);
+      } else if (e.button === 2) {
+        this.input.mouseRightDown = true;
       }
-      const pos = this.getCanvasCoords(e.clientX, e.clientY);
-      this.handleClick(pos.x, pos.y);
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) {
         this.input.mouseDown = false;
+      } else if (e.button === 2) {
+        this.input.mouseRightDown = false;
       }
     });
   }
@@ -283,18 +366,20 @@ export class GameEngine {
       this.audio.setMuted(this.storage.muted);
       saveStorage(this.storage);
     } else if (id === 'hud_pause') {
-      if (this.screen === 'racing') {
-        this.screen = 'paused';
-        this.audio.updateEngine(0, false);
-      } else if (this.screen === 'paused') {
-        this.screen = 'racing';
-      }
+      this.togglePause();
     } else if (id === 'pause_resume') {
       this.screen = 'racing';
     } else if (id === 'pause_retry' || id === 'res_retry') {
       this.beginPreRound();
-    } else if (id === 'pause_title' || id === 'res_title' || id === 'entry_back' || id === 'records_back' || id === 'podium_title') {
+    } else if (
+      id === 'pause_title' ||
+      id === 'res_title' ||
+      id === 'entry_back' ||
+      id === 'records_back' ||
+      id === 'podium_title'
+    ) {
       this.audio.updateEngine(0, false);
+      this.audio.updateDrift(0, false);
       this.audio.startBgm('title');
       this.isTypingName = false;
       this.screen = 'title';
@@ -305,7 +390,12 @@ export class GameEngine {
     } else if (id.startsWith('slot_')) {
       if (id === 'slot_new') {
         const cur = getSelectedPlayer(this.storage);
-        createPlayerSlot(this.storage, `RACER ${this.storage.players.length + 1}`, cur.characterId, cur.ccClass);
+        createPlayerSlot(
+          this.storage,
+          `RACER ${this.storage.players.length + 1}`,
+          cur.characterId,
+          cur.ccClass,
+        );
       } else if (id === 'slot_rename') {
         if (this.isTypingName) {
           this.commitNameEdit();
@@ -338,6 +428,7 @@ export class GameEngine {
         this.beginPreRound();
       } else {
         this.screen = 'podium';
+        this.audio.startBgm('results');
         this.audio.playGoal();
       }
     }
@@ -354,6 +445,8 @@ export class GameEngine {
     this.preRoundTimer = 2.6;
     this.screen = 'pre_round';
     this.audio.updateEngine(0, false);
+    this.audio.updateDrift(0, false);
+    this.audio.setFinalLapMode(false);
     this.audio.startBgm('none');
   }
 
@@ -361,7 +454,9 @@ export class GameEngine {
     this.screen = 'racing';
     this.countdownPhase = 1;
     this.countdownTimer = 0.55;
+    this.throttleHoldTimeInCountdown = 0;
     this.audio.playSignal(false);
+    this.audio.setFinalLapMode(false);
     this.audio.startBgm('race');
   }
 
@@ -379,9 +474,10 @@ export class GameEngine {
     this.bannerSpeedLines = false;
     this.finishDelayTimer = -1;
 
-    // Build 5-kart roster
     const otherChars = CHARACTERS.filter((c) => c.id !== p1Char.id);
-    const p2Char = getCharacterById(this.p2CharacterId === p1Char.id ? otherChars[0].id : this.p2CharacterId);
+    const p2Char = getCharacterById(
+      this.p2CharacterId === p1Char.id ? otherChars[0].id : this.p2CharacterId,
+    );
 
     const karts: KartState[] = [];
     const p0 = geom.samples[0];
@@ -397,7 +493,6 @@ export class GameEngine {
       playerIndex: 0 | 1 | -1,
       gridIdx: number,
     ): KartState => {
-      // Staggered 2-column grid behind start line
       const row = Math.floor(gridIdx / 2);
       const col = gridIdx % 2 === 0 ? -1 : 1;
       const backDist = 26 + row * 28;
@@ -417,6 +512,14 @@ export class GameEngine {
         speed: 0,
         zOffset: 0,
         vz: 0,
+        wheelSpin: 0,
+        bodyRoll: 0,
+        throttleAmount: 0,
+        isDrifting: false,
+        driftDir: 0,
+        driftCharge: 0,
+        boostTimer: 0,
+        boostStrength: 1.0,
         lap: 1,
         nextWaypoint: 1,
         passedHalfway: false,
@@ -455,15 +558,75 @@ export class GameEngine {
     this.karts = karts;
   }
 
+  private pollGamepad(padIndex = 0): KartControlInput | null {
+    if (!navigator.getGamepads) return null;
+    const pads = navigator.getGamepads();
+    const pad = pads[padIndex];
+    if (!pad || !pad.connected) return null;
+
+    if (padIndex === 0) {
+      const pausePressed = Boolean(pad.buttons[9]?.pressed);
+      if (pausePressed && !this.gamepadPauseHeld) {
+        this.gamepadPauseHeld = true;
+        this.togglePause();
+      } else if (!pausePressed) {
+        this.gamepadPauseHeld = false;
+      }
+    }
+
+    const rawX = pad.axes[0] ?? 0;
+    const dpadLeft = pad.buttons[14]?.pressed ? -1 : 0;
+    const dpadRight = pad.buttons[15]?.pressed ? 1 : 0;
+    const stickX = Math.abs(rawX) > 0.14 ? rawX : 0;
+    const steer = Math.max(-1, Math.min(1, stickX + dpadLeft + dpadRight));
+
+    const accelVal = Math.max(
+      pad.buttons[0]?.pressed ? 1 : 0,
+      pad.buttons[7]?.value ?? 0,
+      pad.buttons[12]?.pressed ? 1 : 0,
+    );
+    const brakeVal = Math.max(
+      pad.buttons[1]?.pressed ? 1 : 0,
+      pad.buttons[6]?.value ?? 0,
+      pad.buttons[13]?.pressed ? 1 : 0,
+    );
+    const drift = Boolean(
+      pad.buttons[2]?.pressed || pad.buttons[4]?.pressed || pad.buttons[5]?.pressed,
+    );
+
+    if (accelVal === 0 && brakeVal === 0 && steer === 0 && !drift) {
+      return null;
+    }
+
+    return {
+      throttle: accelVal > 0.05 ? accelVal : brakeVal > 0.05 ? -brakeVal : 0,
+      steer,
+      drift,
+    };
+  }
+
   private getPlayer1Input(kart: KartState): KartControlInput {
+    const padCtrl = this.pollGamepad(0);
+    if (padCtrl) return padCtrl;
+
     if (this.storage.controlScheme === 'mouse') {
       const mx = Math.min(RACE_WIDTH, this.input.mouseX);
       const my = this.input.mouseY;
-      const desired = Math.atan2(my - kart.y, mx - kart.x);
-      const diff = normalizeAngle(desired - kart.heading);
+      const dx = mx - kart.x;
+      const dy = my - kart.y;
+      const dist = Math.hypot(dx, dy);
+      let steer = 0;
+      if (dist > 14) {
+        const desired = Math.atan2(dy, dx);
+        const diff = normalizeAngle(desired - kart.heading);
+        steer = Math.max(-1, Math.min(1, diff * 1.9));
+      }
+      const accel = this.input.mouseDown || this.input.up || this.input.p2Up;
+      const brake = this.input.down || this.input.p2Down;
       return {
-        throttle: this.input.mouseDown || this.input.up || this.input.p2Up ? 1 : 0,
-        steer: Math.max(-1, Math.min(1, diff * 2.2)),
+        throttle: accel ? 1 : brake ? -1 : 0,
+        steer,
+        drift: this.input.mouseRightDown || this.input.drift,
       };
     }
 
@@ -475,14 +638,26 @@ export class GameEngine {
     return {
       throttle: up ? 1 : down ? -1 : 0,
       steer: (right ? 1 : 0) - (left ? 1 : 0),
+      drift: this.input.drift,
     };
   }
 
   private getPlayer2Input(): KartControlInput {
+    const padCtrl = this.pollGamepad(1);
+    if (padCtrl) return padCtrl;
+
     return {
       throttle: this.input.p2Up ? 1 : this.input.p2Down ? -1 : 0,
       steer: (this.input.p2Right ? 1 : 0) - (this.input.p2Left ? 1 : 0),
+      drift: this.input.p2Drift,
     };
+  }
+
+  private isP1HoldingThrottle(): boolean {
+    if (this.input.up || (this.mode !== 'versus_2p' && this.input.p2Up)) return true;
+    if (this.storage.controlScheme === 'mouse' && this.input.mouseDown) return true;
+    const pad = this.pollGamepad(0);
+    return Boolean(pad && pad.throttle > 0.2);
   }
 
   private update(dt: number): void {
@@ -507,8 +682,23 @@ export class GameEngine {
       this.bannerTimer = Math.max(0, this.bannerTimer - dt);
     }
 
-    // Countdown sequence
+    // Countdown sequence + Rocket Start timing check
     if (this.countdownPhase >= 0) {
+      if (this.isP1HoldingThrottle()) {
+        this.throttleHoldTimeInCountdown += dt;
+        // Revving vibration & exhaust puff on grid
+        const p1 = this.karts.find((k) => k.isPlayer && k.playerIndex === 0);
+        if (p1) {
+          p1.throttleAmount = 0.9;
+          this.audio.updateEngine(120, true, false);
+        }
+      } else {
+        this.throttleHoldTimeInCountdown = 0;
+        const p1 = this.karts.find((k) => k.isPlayer && k.playerIndex === 0);
+        if (p1) p1.throttleAmount = 0;
+        this.audio.updateEngine(20, true, false);
+      }
+
       this.countdownTimer -= dt;
       if (this.countdownTimer <= 0) {
         if (this.countdownPhase < 5) {
@@ -517,9 +707,26 @@ export class GameEngine {
           this.audio.playSignal(false);
         } else {
           this.countdownPhase = -1;
-          this.bannerText = 'START';
-          this.bannerTimer = 1.1;
-          this.bannerSpeedLines = false;
+          const rocketOk =
+            this.throttleHoldTimeInCountdown >= 0.04 &&
+            this.throttleHoldTimeInCountdown <= 0.65;
+
+          if (rocketOk) {
+            const p1 = this.karts.find((k) => k.isPlayer && k.playerIndex === 0);
+            if (p1) {
+              p1.boostTimer = 0.75;
+              p1.boostStrength = 1.26;
+              const fx = Math.cos(p1.heading);
+              const fy = Math.sin(p1.heading);
+              spawnBoostBurst(this.particles, p1.x - fx * 12, p1.y - fy * 12, fx, fy, '#ff9f1a');
+            }
+            this.bannerText = 'ROCKET START!!';
+            this.audio.playBoost(2);
+          } else {
+            this.bannerText = 'START';
+          }
+          this.bannerTimer = 1.15;
+          this.bannerSpeedLines = rocketOk;
           this.audio.playSignal(true);
         }
       }
@@ -540,6 +747,12 @@ export class GameEngine {
       },
       onMoundBounce: (kart: KartState) => {
         if (kart.isPlayer) this.audio.playBump(0.5);
+      },
+      onHop: (kart: KartState) => {
+        if (kart.isPlayer) this.audio.playHop();
+      },
+      onBoost: (kart: KartState, level: 1 | 2) => {
+        if (kart.isPlayer) this.audio.playBoost(level);
       },
       onLapComplete: (kart: KartState, lapTimeMs: number) => {
         const isTrackBest =
@@ -568,6 +781,7 @@ export class GameEngine {
             this.bannerText = 'Final Lap!!';
             this.bannerTimer = 1.6;
             this.bannerSpeedLines = false;
+            this.audio.setFinalLapMode(true);
             this.audio.playFinalLap();
           } else {
             this.audio.playLap();
@@ -608,13 +822,11 @@ export class GameEngine {
     resolveKartCollisions(this.karts, this.particles, callbacks);
     updateRaceRanks(this.karts, geom);
 
-    // Update audio engine sound & drift sound for 1P
+    // Update continuous engine & drift audio for 1P
     const p1 = this.karts.find((k) => k.isPlayer && k.playerIndex === 0);
     if (p1) {
-      this.audio.updateEngine(p1.speed, !p1.finished);
-      if (p1.skidIntensity > 0.52 && p1.speed > 95) {
-        this.audio.playDrift();
-      }
+      this.audio.updateEngine(p1.speed, !p1.finished, p1.boostTimer > 0);
+      this.audio.updateDrift(p1.skidIntensity, !p1.finished && p1.speed > 80);
     }
 
     // Update particles
@@ -633,6 +845,8 @@ export class GameEngine {
       this.finishDelayTimer -= dt;
       if (this.finishDelayTimer <= 0) {
         this.audio.updateEngine(0, false);
+        this.audio.updateDrift(0, false);
+        this.audio.startBgm('results');
         this.screen = 'results';
       }
     }
@@ -664,7 +878,10 @@ export class GameEngine {
       selectedTrackIdx: this.selectedTrackIdx,
       animTime: this.animTime,
       hoverButtonId: this.hoverButtonId,
+      mouseX: this.input.mouseX,
+      mouseY: this.input.mouseY,
     };
+    this.ctx.setTransform(this.pixelScale, 0, 0, this.pixelScale, 0, 0);
     this.renderer.render(this.ctx, state);
   }
 }
