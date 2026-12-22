@@ -17,26 +17,24 @@ export function computeCpuInput(
   const wps = geom.waypoints;
   const numWp = wps.length;
 
-  // Look ahead slightly to smooth cornering
   const targetIdx = kart.nextWaypoint;
   const lookAheadIdx = (targetIdx + 1) % numWp;
   const wpA = wps[targetIdx];
   const wpB = wps[lookAheadIdx];
 
   const distToA = Math.hypot(wpA.x - kart.x, wpA.y - kart.y);
-  const blend = Math.max(0, Math.min(0.45, (1 - distToA / 65) * 0.45));
+  const blend = Math.max(0, Math.min(0.42, (1 - distToA / 72) * 0.42));
 
-  // Smoothly drift lateral offset over time
-  if (Math.random() < dt * 0.55) {
+  // Smoothly wander lateral line slightly so 4 CPUs spread nicely
+  if (Math.random() < dt * 0.5) {
     const maxLat = geom.def.trackWidth * 0.24;
     kart.aiTargetOffset = (Math.random() * 2 - 1) * maxLat;
   }
-  kart.aiLateralOffset += (kart.aiTargetOffset - kart.aiLateralOffset) * Math.min(1, dt * 1.5);
+  kart.aiLateralOffset += (kart.aiTargetOffset - kart.aiLateralOffset) * Math.min(1, dt * 1.4);
 
   const tx = wpA.x * (1 - blend) + wpB.x * blend;
   const ty = wpA.y * (1 - blend) + wpB.y * blend;
 
-  // Direction vector for lateral offset
   const segDx = wpB.x - wpA.x;
   const segDy = wpB.y - wpA.y;
   const segLen = Math.hypot(segDx, segDy) || 1;
@@ -46,7 +44,6 @@ export function computeCpuInput(
   let aimX = tx + nx * kart.aiLateralOffset;
   let aimY = ty + ny * kart.aiLateralOffset;
 
-  // Gentle avoidance if another kart is directly ahead
   let throttle = 1.0;
   const fx = Math.cos(kart.heading);
   const fy = Math.sin(kart.heading);
@@ -56,42 +53,47 @@ export function computeCpuInput(
     const dx = other.x - kart.x;
     const dy = other.y - kart.y;
     const d = Math.hypot(dx, dy);
-    if (d < 46 && d > 1) {
+    if (d < 48 && d > 1) {
       const forwardDot = (dx / d) * fx + (dy / d) * fy;
       if (forwardDot > 0.65) {
-        // Steer around the kart ahead
         const sideCross = fx * dy - fy * dx;
         aimX += (sideCross >= 0 ? -ny : ny) * 26;
         aimY += (sideCross >= 0 ? nx : -nx) * 26;
-        throttle = 0.88;
+        throttle = 0.84;
         break;
       }
     }
   }
 
-  // Mild rubber-banding relative to 1P
+  // Player-friendly rubber-banding:
+  // CPUs ahead of 1P ease off noticeably so player can reel them in;
+  // CPUs behind never exceed 1.00x of their class speed cap.
   const player = allKarts.find((k) => k.isPlayer && k.playerIndex === 0);
   if (player && !player.finished && !kart.finished) {
     const pScore = computeKartProgressScore(player, geom);
     const cScore = computeKartProgressScore(kart, geom);
-    const diff = pScore - cScore;
-    if (diff > 35000) {
-      // CPU is noticeably behind: slight boost
-      kart.aiSkill = Math.min(1.06, kart.aiSkill + dt * 0.12);
-    } else if (diff < -45000) {
-      // CPU is far ahead: ease off slightly
-      kart.aiSkill = Math.max(0.91, kart.aiSkill - dt * 0.12);
-    } else {
-      kart.aiSkill += (0.98 - kart.aiSkill) * Math.min(1, dt * 0.25);
+    const diff = pScore - cScore; // >0 means player is ahead, <0 means CPU is ahead
+    let targetSkill = kart.aiBaseSkill;
+    if (diff < -2200) {
+      // CPU is ahead of player: ease off smoothly
+      const leadFactor = Math.min(1, (-diff - 2200) / 8000);
+      targetSkill = Math.max(0.8, kart.aiBaseSkill - 0.06 - leadFactor * 0.07);
+    } else if (diff > 7500) {
+      // CPU is > half a lap behind: gentle catch-up without cheating past 1.0
+      targetSkill = Math.min(1.0, kart.aiBaseSkill + 0.03);
     }
+    kart.aiSkill += (targetSkill - kart.aiSkill) * Math.min(1, dt * 0.8);
   }
 
   const desiredAngle = Math.atan2(aimY - kart.y, aimX - kart.x);
   const angleDiff = normalizeAngle(desiredAngle - kart.heading);
 
-  const steer = Math.max(-1, Math.min(1, angleDiff * 2.5));
-  if (Math.abs(angleDiff) > 0.75 && kart.speed > 105) {
-    throttle = 0.42;
+  const steerGain = kart.isPlayer ? 2.5 : 2.05;
+  const steer = Math.max(-1, Math.min(1, angleDiff * steerGain));
+  if (Math.abs(angleDiff) > 0.7 && kart.speed > 105) {
+    throttle = kart.isPlayer ? 0.55 : 0.44;
+  } else if (Math.abs(angleDiff) > 0.42 && kart.speed > 140) {
+    throttle = kart.isPlayer ? 0.85 : 0.74;
   }
 
   return { throttle, steer };

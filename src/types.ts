@@ -46,6 +46,13 @@ export interface TrackObstacle {
   color?: string;
   angle?: number;
   length?: number;
+  visualOnly?: boolean; // True for dense forest / corner props safely outside road
+}
+
+export interface BannerWallSegment {
+  startRatio: number; // 0..1 along track samples
+  endRatio: number;
+  side: 'outer' | 'inner';
 }
 
 export interface TrackDefinition {
@@ -60,13 +67,14 @@ export interface TrackDefinition {
   trackWidth: number;
   centerLine: Vec2[];
   obstacles: TrackObstacle[];
+  bannerWalls?: BannerWallSegment[];
 }
 
 export interface TrackGeometry {
   def: TrackDefinition;
-  samples: Vec2[]; // Dense closed loop of centerline points
+  samples: Vec2[]; // Dense closed loop of centerline points (world ground coords)
   tangents: Vec2[]; // Unit tangent at each sample
-  normals: Vec2[]; // Unit outward normal at each sample
+  normals: Vec2[]; // Unit normal at each sample
   leftEdge: Vec2[];
   rightEdge: Vec2[];
   cumulativeLengths: number[];
@@ -94,23 +102,23 @@ export interface KartState {
   character: CharacterDef;
   isPlayer: boolean;
   playerIndex: 0 | 1 | -1; // 0 = 1P, 1 = 2P, -1 = CPU
-  x: number;
-  y: number;
+  x: number; // World ground X (0..760)
+  y: number; // World ground Y (0..960, screenY = y * 0.75 - zOffset)
   vx: number;
   vy: number;
-  heading: number; // Radians
+  heading: number; // Radians in world ground plane
   steerInput: number; // -1..1 smoothed steering
   speed: number;
-  zOffset: number; // Vertical bounce (for dirt mound / drift hop)
+  zOffset: number; // Vertical height above ground
   vz: number;
-  wheelSpin: number; // Cumulative wheel rotation phase
-  bodyRoll: number; // -1..1 visual lean
-  throttleAmount: number; // -1..1 smoothed throttle/brake
+  wheelSpin: number;
+  bodyRoll: number;
+  throttleAmount: number;
   isDrifting: boolean;
   driftDir: -1 | 0 | 1;
-  driftCharge: number; // Seconds charged for mini-turbo
-  boostTimer: number; // Active turbo duration
-  boostStrength: number; // Speed multiplier when boosting
+  driftCharge: number;
+  boostTimer: number;
+  boostStrength: number;
   lap: number; // 1-based current lap
   nextWaypoint: number;
   passedHalfway: boolean;
@@ -120,22 +128,26 @@ export interface KartState {
   lapTimesMs: number[];
   bestLapMs: number | null;
   rank: number; // 1..5
-  rankPopupTimer: number; // >0 shows rank popup above kart
+  rankPopupTimer: number;
   rankPopupValue: number;
   aiLateralOffset: number;
   aiTargetOffset: number;
+  aiBaseSkill: number;
   aiSkill: number;
   hitFlashTimer: number;
   skidIntensity: number;
+  lastSampleIndex?: number;
 }
 
 export type ParticleShape = 'circle' | 'spark' | 'flame' | 'ring';
 
 export interface Particle {
-  x: number;
-  y: number;
+  x: number; // World X
+  y: number; // World Y
+  z?: number; // Height above ground
   vx: number;
   vy: number;
+  vz?: number;
   size: number;
   alpha: number;
   life: number;
@@ -167,7 +179,7 @@ export interface PlayerSlot {
   characterId: string;
   ccClass: CcClass;
   wins: number;
-  bestLaps: Record<string, number>; // trackId -> ms
+  bestLaps: Record<string, number>;
 }
 
 export interface TrackBestRecord {

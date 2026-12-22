@@ -6,6 +6,19 @@ export const HUD_WIDTH = 200;
 export const CANVAS_WIDTH = RACE_WIDTH + HUD_WIDTH; // 960
 export const CANVAS_HEIGHT = RACE_HEIGHT; // 720
 
+// Oblique 3/4 camera pitch (~41.4 deg elevation: ground Y foreshortened by 0.75)
+export const CAMERA_PITCH_Y = 0.75;
+export const WORLD_WIDTH = RACE_WIDTH; // 760
+export const WORLD_HEIGHT = RACE_HEIGHT / CAMERA_PITCH_Y; // 960
+
+export function worldToScreenY(wy: number, wz = 0): number {
+  return wy * CAMERA_PITCH_Y - wz;
+}
+
+export function screenToWorldY(sy: number): number {
+  return sy / CAMERA_PITCH_Y;
+}
+
 export const TRACK_DEFINITIONS: TrackDefinition[] = [
   {
     id: 'round1',
@@ -16,32 +29,49 @@ export const TRACK_DEFINITIONS: TrackDefinition[] = [
     grip: 0.92,
     clearRank: 3,
     laps: 10,
-    trackWidth: 112,
+    trackWidth: 124,
     centerLine: [
-      { x: 300, y: 155 },
-      { x: 165, y: 165 },
-      { x: 105, y: 255 },
-      { x: 105, y: 470 },
-      { x: 170, y: 590 },
-      { x: 380, y: 615 },
-      { x: 595, y: 580 },
-      { x: 655, y: 455 },
-      { x: 645, y: 255 },
-      { x: 560, y: 160 },
-      { x: 420, y: 155 },
+      { x: 255, y: 235 },
+      { x: 118, y: 375 },
+      { x: 102, y: 585 },
+      { x: 185, y: 795 },
+      { x: 375, y: 835 },
+      { x: 565, y: 705 },
+      { x: 655, y: 505 },
+      { x: 645, y: 285 },
+      { x: 525, y: 155 },
+      { x: 380, y: 155 },
+    ],
+    bannerWalls: [
+      { startRatio: 0.75, endRatio: 0.95, side: 'outer' },
+      { startRatio: 0.0, endRatio: 0.22, side: 'inner' },
+      { startRatio: 0.42, endRatio: 0.68, side: 'inner' },
     ],
     obstacles: [
-      { type: 'tree', x: 250, y: 310, radius: 22 },
-      { type: 'tree', x: 360, y: 290, radius: 25 },
-      { type: 'tree', x: 470, y: 325, radius: 22 },
-      { type: 'tree', x: 320, y: 425, radius: 24 },
-      { type: 'tree', x: 440, y: 445, radius: 21 },
-      { type: 'tireStack', x: 220, y: 470, radius: 16, color: '#f1c40f' },
-      { type: 'tireStack', x: 525, y: 465, radius: 16, color: '#f1c40f' },
-      { type: 'tireStack', x: 520, y: 250, radius: 15, color: '#f1c40f' },
-      { type: 'tree', x: 48, y: 655, radius: 24 },
-      { type: 'tree', x: 710, y: 655, radius: 24 },
-      { type: 'tree', x: 705, y: 95, radius: 24 },
+      // Dense 3D pine forest in the diagonal center island
+      { type: 'tree', x: 430, y: 335, radius: 22 },
+      { type: 'tree', x: 375, y: 375, radius: 24 },
+      { type: 'tree', x: 465, y: 395, radius: 23 },
+      { type: 'tree', x: 325, y: 425, radius: 24 },
+      { type: 'tree', x: 410, y: 445, radius: 25, visualOnly: true },
+      { type: 'tree', x: 495, y: 460, radius: 23 },
+      { type: 'tree', x: 280, y: 485, radius: 24 },
+      { type: 'tree', x: 365, y: 505, radius: 26, visualOnly: true },
+      { type: 'tree', x: 445, y: 525, radius: 24 },
+      { type: 'tree', x: 250, y: 550, radius: 23 },
+      { type: 'tree', x: 330, y: 575, radius: 25, visualOnly: true },
+      { type: 'tree', x: 405, y: 590, radius: 23 },
+      { type: 'tree', x: 305, y: 635, radius: 22 },
+      // Iconic yellow tire clusters at island ends
+      { type: 'tireStack', x: 232, y: 628, radius: 16, color: '#f1c40f' },
+      { type: 'tireStack', x: 256, y: 654, radius: 15, color: '#f1c40f' },
+      { type: 'tireStack', x: 495, y: 308, radius: 16, color: '#f1c40f' },
+      { type: 'tireStack', x: 522, y: 335, radius: 15, color: '#f1c40f' },
+      // Outer corner scenery trees & tires
+      { type: 'tree', x: 715, y: 865, radius: 26, visualOnly: true },
+      { type: 'tree', x: 675, y: 905, radius: 25, visualOnly: true },
+      { type: 'tireStack', x: 38, y: 865, radius: 15, color: '#ecf0f1', visualOnly: true },
+      { type: 'tireStack', x: 66, y: 895, radius: 15, color: '#e74c3c', visualOnly: true },
     ],
   },
   {
@@ -53,34 +83,38 @@ export const TRACK_DEFINITIONS: TrackDefinition[] = [
     grip: 0.91,
     clearRank: 3,
     laps: 10,
-    trackWidth: 96,
+    trackWidth: 112,
     centerLine: [
-      { x: 330, y: 155 },
-      { x: 165, y: 160 },
-      { x: 100, y: 245 },
-      { x: 120, y: 380 },
-      { x: 100, y: 515 },
-      { x: 170, y: 615 },
-      { x: 350, y: 615 },
-      { x: 560, y: 610 },
-      { x: 655, y: 530 },
-      { x: 625, y: 420 },
-      { x: 455, y: 405 },
-      { x: 435, y: 280 },
-      { x: 605, y: 255 },
-      { x: 650, y: 175 },
-      { x: 510, y: 150 },
+      { x: 255, y: 235 },
+      { x: 120, y: 375 },
+      { x: 125, y: 565 },
+      { x: 115, y: 745 },
+      { x: 225, y: 845 },
+      { x: 455, y: 845 },
+      { x: 635, y: 765 },
+      { x: 640, y: 615 },
+      { x: 500, y: 540 },
+      { x: 500, y: 370 },
+      { x: 630, y: 295 },
+      { x: 640, y: 185 },
+      { x: 500, y: 148 },
+      { x: 375, y: 165 },
+    ],
+    bannerWalls: [
+      { startRatio: 0.35, endRatio: 0.55, side: 'outer' },
+      { startRatio: 0.0, endRatio: 0.18, side: 'inner' },
     ],
     obstacles: [
-      { type: 'drum', x: 255, y: 300, radius: 13, color: '#e74c3c' },
-      { type: 'drum', x: 285, y: 325, radius: 13, color: '#f1c40f' },
-      { type: 'drum', x: 265, y: 355, radius: 13, color: '#2ecc71' },
-      { type: 'tree', x: 240, y: 485, radius: 22 },
-      { type: 'tree', x: 315, y: 495, radius: 20 },
-      { type: 'drum', x: 530, y: 515, radius: 13, color: '#e74c3c' },
-      { type: 'drum', x: 500, y: 525, radius: 13, color: '#f1c40f' },
-      { type: 'tree', x: 705, y: 660, radius: 22 },
-      { type: 'tree', x: 50, y: 660, radius: 22 },
+      { type: 'drum', x: 265, y: 405, radius: 14, color: '#e74c3c' },
+      { type: 'drum', x: 295, y: 435, radius: 14, color: '#f1c40f' },
+      { type: 'drum', x: 272, y: 472, radius: 14, color: '#2ecc71' },
+      { type: 'tree', x: 250, y: 635, radius: 24 },
+      { type: 'tree', x: 315, y: 605, radius: 25 },
+      { type: 'tree', x: 340, y: 668, radius: 23 },
+      { type: 'drum', x: 535, y: 685, radius: 14, color: '#e74c3c' },
+      { type: 'drum', x: 502, y: 695, radius: 14, color: '#f1c40f' },
+      { type: 'tree', x: 712, y: 880, radius: 25, visualOnly: true },
+      { type: 'tree', x: 46, y: 885, radius: 25, visualOnly: true },
     ],
   },
   {
@@ -92,31 +126,32 @@ export const TRACK_DEFINITIONS: TrackDefinition[] = [
     grip: 0.90,
     clearRank: 3,
     laps: 10,
-    trackWidth: 92,
+    trackWidth: 108,
     centerLine: [
-      { x: 325, y: 155 },
-      { x: 160, y: 165 },
-      { x: 105, y: 260 },
-      { x: 110, y: 470 },
-      { x: 175, y: 605 },
-      { x: 380, y: 620 },
-      { x: 595, y: 595 },
-      { x: 655, y: 485 },
-      { x: 635, y: 385 },
-      { x: 525, y: 385 },
-      { x: 470, y: 465 },
-      { x: 365, y: 430 },
-      { x: 395, y: 275 },
-      { x: 580, y: 245 },
-      { x: 645, y: 170 },
+      { x: 255, y: 235 },
+      { x: 120, y: 380 },
+      { x: 108, y: 615 },
+      { x: 195, y: 820 },
+      { x: 350, y: 800 },
+      { x: 495, y: 845 },
+      { x: 635, y: 785 },
+      { x: 650, y: 645 },
+      { x: 520, y: 555 },
+      { x: 485, y: 395 },
+      { x: 618, y: 310 },
+      { x: 645, y: 190 },
       { x: 495, y: 148 },
+      { x: 370, y: 165 },
+    ],
+    bannerWalls: [
+      { startRatio: 0.25, endRatio: 0.45, side: 'outer' },
     ],
     obstacles: [
-      { type: 'tireStack', x: 240, y: 320, radius: 15, color: '#00d2d3' },
-      { type: 'tireStack', x: 240, y: 470, radius: 15, color: '#ff6b6b' },
-      { type: 'tireStack', x: 555, y: 510, radius: 15, color: '#feca57' },
-      { type: 'drum', x: 300, y: 280, radius: 12, color: '#ffffff' },
-      { type: 'drum', x: 275, y: 305, radius: 12, color: '#0984e3' },
+      { type: 'tireStack', x: 242, y: 445, radius: 16, color: '#00d2d3' },
+      { type: 'tireStack', x: 245, y: 640, radius: 16, color: '#ff6b6b' },
+      { type: 'tireStack', x: 555, y: 685, radius: 16, color: '#feca57' },
+      { type: 'drum', x: 295, y: 380, radius: 13, color: '#ffffff' },
+      { type: 'drum', x: 270, y: 410, radius: 13, color: '#0984e3' },
     ],
   },
   {
@@ -128,34 +163,37 @@ export const TRACK_DEFINITIONS: TrackDefinition[] = [
     grip: 0.89,
     clearRank: 2,
     laps: 10,
-    trackWidth: 90,
+    trackWidth: 106,
     centerLine: [
-      { x: 325, y: 155 },
-      { x: 160, y: 160 },
-      { x: 105, y: 245 },
-      { x: 110, y: 520 },
-      { x: 185, y: 620 },
-      { x: 315, y: 615 },
-      { x: 335, y: 485 },
-      { x: 245, y: 390 },
-      { x: 325, y: 280 },
-      { x: 495, y: 315 },
-      { x: 490, y: 495 },
-      { x: 555, y: 615 },
-      { x: 650, y: 565 },
-      { x: 655, y: 295 },
-      { x: 585, y: 160 },
-      { x: 445, y: 155 },
+      { x: 255, y: 235 },
+      { x: 120, y: 380 },
+      { x: 108, y: 630 },
+      { x: 195, y: 820 },
+      { x: 395, y: 840 },
+      { x: 590, y: 815 },
+      { x: 655, y: 695 },
+      { x: 535, y: 595 },
+      { x: 390, y: 595 },
+      { x: 385, y: 435 },
+      { x: 565, y: 390 },
+      { x: 650, y: 290 },
+      { x: 585, y: 175 },
+      { x: 425, y: 155 },
+    ],
+    bannerWalls: [
+      { startRatio: 0.22, endRatio: 0.42, side: 'outer' },
+      { startRatio: 0.8, endRatio: 0.96, side: 'outer' },
     ],
     obstacles: [
-      { type: 'autumnTree', x: 195, y: 265, radius: 21 },
-      { type: 'autumnTree', x: 195, y: 505, radius: 21 },
-      { type: 'drum', x: 412, y: 395, radius: 13, color: '#2980b9' },
-      { type: 'drum', x: 412, y: 425, radius: 13, color: '#f1c40f' },
-      { type: 'drum', x: 412, y: 455, radius: 13, color: '#ecf0f1' },
-      { type: 'autumnTree', x: 575, y: 420, radius: 20 },
-      { type: 'autumnTree', x: 705, y: 660, radius: 22 },
-      { type: 'autumnTree', x: 48, y: 660, radius: 22 },
+      { type: 'autumnTree', x: 235, y: 460, radius: 24 },
+      { type: 'autumnTree', x: 245, y: 685, radius: 24 },
+      { type: 'autumnTree', x: 440, y: 720, radius: 22, visualOnly: true },
+      { type: 'drum', x: 485, y: 495, radius: 14, color: '#2980b9', visualOnly: true },
+      { type: 'drum', x: 520, y: 495, radius: 14, color: '#f1c40f', visualOnly: true },
+      { type: 'drum', x: 555, y: 495, radius: 14, color: '#ecf0f1', visualOnly: true },
+      { type: 'autumnTree', x: 435, y: 285, radius: 23 },
+      { type: 'autumnTree', x: 710, y: 885, radius: 24, visualOnly: true },
+      { type: 'autumnTree', x: 48, y: 885, radius: 24, visualOnly: true },
     ],
   },
   {
@@ -167,30 +205,30 @@ export const TRACK_DEFINITIONS: TrackDefinition[] = [
     grip: 0.80,
     clearRank: 1,
     laps: 10,
-    trackWidth: 102,
+    trackWidth: 116,
     centerLine: [
-      { x: 335, y: 155 },
-      { x: 165, y: 165 },
-      { x: 105, y: 265 },
-      { x: 115, y: 495 },
-      { x: 195, y: 610 },
-      { x: 390, y: 615 },
-      { x: 595, y: 595 },
-      { x: 655, y: 465 },
-      { x: 635, y: 245 },
-      { x: 535, y: 155 },
+      { x: 255, y: 235 },
+      { x: 120, y: 380 },
+      { x: 112, y: 640 },
+      { x: 200, y: 820 },
+      { x: 400, y: 835 },
+      { x: 600, y: 795 },
+      { x: 655, y: 615 },
+      { x: 635, y: 320 },
+      { x: 520, y: 160 },
+      { x: 380, y: 160 },
     ],
     obstacles: [
-      // Central dirt mounds on track edges/inner zones for small bounce & slowdown
-      { type: 'dirtMound', x: 135, y: 380, radius: 22 },
-      { type: 'dirtMound', x: 400, y: 595, radius: 24 },
-      { type: 'dirtMound', x: 625, y: 355, radius: 22 },
+      // Dirt mounds on track edges/racing zones for small hop & slowdown
+      { type: 'dirtMound', x: 138, y: 510, radius: 24 },
+      { type: 'dirtMound', x: 405, y: 808, radius: 26 },
+      { type: 'dirtMound', x: 625, y: 470, radius: 24 },
       // Angled guard bars
-      { type: 'guardBar', x: 245, y: 315, radius: 18, angle: -0.55, length: 58 },
-      { type: 'guardBar', x: 505, y: 465, radius: 18, angle: 0.6, length: 58 },
-      { type: 'tireStack', x: 375, y: 385, radius: 20, color: '#e74c3c' },
-      { type: 'tireStack', x: 325, y: 425, radius: 16, color: '#3498db' },
-      { type: 'tireStack', x: 430, y: 345, radius: 16, color: '#f1c40f' },
+      { type: 'guardBar', x: 255, y: 430, radius: 18, angle: -0.55, length: 62 },
+      { type: 'guardBar', x: 505, y: 615, radius: 18, angle: 0.6, length: 62 },
+      { type: 'tireStack', x: 380, y: 510, radius: 21, color: '#e74c3c' },
+      { type: 'tireStack', x: 330, y: 560, radius: 17, color: '#3498db' },
+      { type: 'tireStack', x: 435, y: 460, radius: 17, color: '#f1c40f' },
     ],
   },
   {
@@ -199,33 +237,37 @@ export const TRACK_DEFINITIONS: TrackDefinition[] = [
     name: 'スノー＆アイス',
     theme: 'snow',
     surface: 'ice',
-    grip: 0.64,
+    grip: 0.65,
     clearRank: 3,
     laps: 10,
-    trackWidth: 104,
+    trackWidth: 118,
     centerLine: [
-      { x: 340, y: 155 },
-      { x: 165, y: 160 },
-      { x: 105, y: 250 },
-      { x: 140, y: 375 },
-      { x: 105, y: 505 },
-      { x: 180, y: 610 },
-      { x: 380, y: 570 },
-      { x: 580, y: 610 },
-      { x: 655, y: 505 },
-      { x: 620, y: 375 },
-      { x: 655, y: 250 },
-      { x: 585, y: 160 },
+      { x: 255, y: 235 },
+      { x: 120, y: 370 },
+      { x: 150, y: 525 },
+      { x: 110, y: 685 },
+      { x: 190, y: 825 },
+      { x: 385, y: 765 },
+      { x: 585, y: 825 },
+      { x: 655, y: 680 },
+      { x: 618, y: 510 },
+      { x: 655, y: 325 },
+      { x: 575, y: 175 },
+      { x: 410, y: 155 },
+    ],
+    bannerWalls: [
+      { startRatio: 0.78, endRatio: 0.96, side: 'outer' },
+      { startRatio: 0.0, endRatio: 0.2, side: 'inner' },
     ],
     obstacles: [
-      { type: 'snowPine', x: 270, y: 325, radius: 23 },
-      { type: 'snowPine', x: 380, y: 380, radius: 26 },
-      { type: 'snowPine', x: 490, y: 325, radius: 23 },
-      { type: 'snowPine', x: 280, y: 445, radius: 21 },
-      { type: 'snowPine', x: 485, y: 445, radius: 21 },
-      { type: 'snowPine', x: 48, y: 655, radius: 23 },
-      { type: 'snowPine', x: 710, y: 655, radius: 23 },
-      { type: 'snowPine', x: 705, y: 95, radius: 23 },
+      { type: 'snowPine', x: 290, y: 425, radius: 24 },
+      { type: 'snowPine', x: 390, y: 495, radius: 27 },
+      { type: 'snowPine', x: 495, y: 425, radius: 24 },
+      { type: 'snowPine', x: 300, y: 590, radius: 23 },
+      { type: 'snowPine', x: 485, y: 590, radius: 23 },
+      { type: 'snowPine', x: 420, y: 350, radius: 23 },
+      { type: 'snowPine', x: 710, y: 880, radius: 25, visualOnly: true },
+      { type: 'snowPine', x: 48, y: 880, radius: 25, visualOnly: true },
     ],
   },
 ];
@@ -252,7 +294,7 @@ function catmullRom(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: number): Vec2 {
 export function buildTrackGeometry(def: TrackDefinition): TrackGeometry {
   const pts = def.centerLine;
   const n = pts.length;
-  const subdivisions = 18;
+  const subdivisions = 20;
   const samples: Vec2[] = [];
 
   for (let i = 0; i < n; i++) {
@@ -282,7 +324,10 @@ export function buildTrackGeometry(def: TrackDefinition): TrackGeometry {
     const len = Math.hypot(dx, dy) || 1;
     const tx = dx / len;
     const ty = dy / len;
-    // Outward normal (to the right of tangent in screen space = -ty, tx; left = ty, -tx)
+    // For CCW loop in screen/world coords:
+    // tangent goes CCW, so (-ty, tx) points INWARD, and (ty, -tx) points OUTWARD!
+    // Wait: let's keep nx = -ty, ny = tx consistent with earlier code:
+    // leftEdge = inward edge (for CCW), rightEdge = outward edge (for CCW).
     const nx = -ty;
     const ny = tx;
     tangents.push({ x: tx, y: ty });
@@ -297,8 +342,7 @@ export function buildTrackGeometry(def: TrackDefinition): TrackGeometry {
   }
   totalLength += Math.hypot(samples[0].x - samples[m - 1].x, samples[0].y - samples[m - 1].y);
 
-  // Create 16 evenly spaced waypoints around the loop
-  const numWaypoints = 16;
+  const numWaypoints = 28;
   const waypoints: Vec2[] = [];
   for (let w = 0; w < numWaypoints; w++) {
     const idx = Math.floor((w / numWaypoints) * m) % m;
@@ -330,21 +374,41 @@ export interface NearestTrackPoint {
   tangent: Vec2;
   normal: Vec2;
   distance: number;
-  signedOffset: number; // positive along normal
+  signedOffset: number;
 }
 
-export function findNearestTrackPoint(geom: TrackGeometry, x: number, y: number): NearestTrackPoint {
+export function findNearestTrackPoint(
+  geom: TrackGeometry,
+  x: number,
+  y: number,
+  hintSampleIdx?: number,
+): NearestTrackPoint {
   const samples = geom.samples;
+  const len = samples.length;
   let bestIdx = 0;
   let bestDistSq = Infinity;
 
-  for (let i = 0; i < samples.length; i++) {
-    const dx = x - samples[i].x;
-    const dy = y - samples[i].y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < bestDistSq) {
-      bestDistSq = d2;
-      bestIdx = i;
+  if (hintSampleIdx !== undefined) {
+    const windowRadius = 36;
+    for (let offset = -windowRadius; offset <= windowRadius; offset++) {
+      const i = ((hintSampleIdx + offset) % len + len) % len;
+      const dx = x - samples[i].x;
+      const dy = y - samples[i].y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
+    }
+  } else {
+    for (let i = 0; i < len; i++) {
+      const dx = x - samples[i].x;
+      const dy = y - samples[i].y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
     }
   }
 
