@@ -1,0 +1,73 @@
+import { CharacterDef } from '../types';
+
+export const CHARACTERS: CharacterDef[] = [
+  {
+    id: 'blue_cat',
+    name: 'ミント',
+    species: '青いネコ',
+    kartColor: '#2574d8',
+    kartAccent: '#74b9ff',
+    furColor: '#4fa3ff',
+    earColor: '#2b6cb0',
+    eyeColor: '#1a202c',
+    topSpeedMod: 1.0,
+    accelMod: 1.02,
+    gripMod: 1.0,
+  },
+  {
+    id: 'yellow_fox',
+    name: 'コンタ',
+    species: '黄色いキツネ',
+    kartColor: '#e67e22',
+    kartAccent: '#ffeaa7',
+    furColor: '#f6b93b',
+    earColor: '#d35400',
+    eyeColor: '#1a202c',
+    topSpeedMod: 1.03,
+    accelMod: 0.98,
+    gripMod: 0.99,
+  },
+  {
+    id: 'brown_bear',
+    name: 'ゴンゾウ',
+    species: '茶色いクマ',
+    kartColor: '#9c4a24',
+    kartAccent: '#f5cd79',
+    furColor: '#8b5a2b',
+    earColor: '#5c3a1b',
+    eyeColor: '#1a202c',
+    topSpeedMod: 1.04,
+    accelMod: 0.95,
+    gripMod: 1.02,
+  },
+  {
+    id: 'white_rabbit',
+    name: 'モコ',
+    species: '白いウサギ',
+    kartColor: '#d63384',
+    kartAccent: '#ff9ff3',
+    furColor: '#f5f6fa',
+    earColor: '#f8a5c2',
+    eyeColor: '#2d3436',
+    topSpeedMod: 0.98,
+    accelMod: 1.05,
+    gripMod: 1.03,
+  },
+  {
+    id: 'cream_mouse',
+    name: 'チュータ',
+    species: 'クリーム色のネズミ',
+    kartColor: '#1e9e5a',
+    kartAccent: '#7bed9f',
+    furColor: '#f6e58d',
+    earColor: '#f3a683',
+    eyeColor: '#1a202c',
+    topSpeedMod: 0.99,
+    accelMod: 1.04,
+    gripMod: 1.01,
+  },
+];
+
+export function getCharacterById(id: string): CharacterDef {
+  return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+}

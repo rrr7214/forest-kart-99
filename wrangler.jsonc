@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "forest-kart-99",
+  "compatibility_date": "2026-12-22",
+  "assets": {
+    "directory": "./dist"
+  }
+}
