@@ -708,6 +708,21 @@ export function drawKart(
           ctx.fill();
         }
       }
+
+      // Bright Red Twin Brake Lamps when braking!
+      if (kart.isBraking || kart.throttleAmount < -0.2) {
+        ctx.save();
+        ctx.fillStyle = '#ff2424';
+        ctx.shadowColor = '#ff2424';
+        ctx.shadowBlur = 9 * customScale;
+        for (const side of [-6.2, 6.2]) {
+          const lamp = proj(-13.4, side, 8.2);
+          ctx.beginPath();
+          ctx.arc(lamp.x, lamp.y, 2.4 * customScale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     },
   });
 

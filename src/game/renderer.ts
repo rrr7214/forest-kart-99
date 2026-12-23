@@ -1,6 +1,7 @@
 import {
   CcClass,
   GameMode,
+  GpCup,
   KartState,
   LapRecordEntry,
   Particle,
@@ -29,6 +30,7 @@ import {
   TRACK_GEOMETRIES,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  getCupTrackIndices,
   screenToWorldY,
   worldToScreenY,
 } from './tracks';
@@ -44,6 +46,7 @@ export interface UiButton {
 export interface RenderContextState {
   screen: ScreenState;
   mode: GameMode;
+  gpCup: GpCup;
   geom: TrackGeometry;
   karts: KartState[];
   particles: Particle[];
@@ -56,7 +59,7 @@ export interface RenderContextState {
   bannerSpeedLines: boolean;
   best8: LapRecordEntry[];
   preRoundTimer: number;
-  roundIndex: number;
+  cupStepIndex: number;
   ccClass: CcClass;
   p2CharacterId: string;
   entryTab: 'name' | 'char' | 'class';
@@ -99,7 +102,7 @@ export class GameRenderer {
   private renderStaticTrack(ctx: CanvasRenderingContext2D, geom: TrackGeometry): void {
     const { theme, surface, trackWidth } = geom.def;
 
-    // 1. Rich Screen-Space Background Terrain
+    // 1. Rich Screen-Space Background Terrain for all 12 themes!
     if (theme === 'seaside') {
       const grad = ctx.createRadialGradient(
         RACE_WIDTH * 0.48,
@@ -115,7 +118,6 @@ export class GameRenderer {
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
 
-      // Oblique foreshortened pool tile grid (dx=36, dy=27)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.lineWidth = 1;
       for (let x = 0; x < RACE_WIDTH; x += 36) {
@@ -129,6 +131,115 @@ export class GameRenderer {
         ctx.moveTo(0, y);
         ctx.lineTo(RACE_WIDTH, y);
         ctx.stroke();
+      }
+    } else if (theme === 'beach') {
+      // Sunset turquoise ocean perimeter + warm golden sand island!
+      const ocean = ctx.createLinearGradient(0, 0, 0, RACE_HEIGHT);
+      ocean.addColorStop(0, '#ff9f43');
+      ocean.addColorStop(0.18, '#2bcbba');
+      ocean.addColorStop(1, '#0fb9b1');
+      ctx.fillStyle = ocean;
+      ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
+
+      // Sandy island base under track
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(385, 415, 345, 275, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f7d794';
+      ctx.beginPath();
+      ctx.ellipse(385, 415, 330, 262, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (theme === 'night') {
+      const grad = ctx.createRadialGradient(380, 360, 40, 380, 360, 540);
+      grad.addColorStop(0, '#1e2749');
+      grad.addColorStop(1, '#0b0f1d');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
+
+      // City light grid
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.08)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < RACE_WIDTH; x += 44) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, RACE_HEIGHT);
+        ctx.stroke();
+      }
+      for (let y = 0; y < RACE_HEIGHT; y += 33) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(RACE_WIDTH, y);
+        ctx.stroke();
+      }
+    } else if (theme === 'sakura') {
+      const grad = ctx.createRadialGradient(380, 360, 50, 380, 360, 540);
+      grad.addColorStop(0, '#78e08f');
+      grad.addColorStop(1, '#38ada9');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
+
+      // Fallen cherry blossom petals on grass
+      for (let i = 0; i < 130; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#ffb8d1' : '#ffe0ec';
+        ctx.beginPath();
+        ctx.ellipse((i * 83 + 19) % RACE_WIDTH, (i * 149 + 23) % RACE_HEIGHT, 3.5, 2, i, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (theme === 'volcano') {
+      const grad = ctx.createRadialGradient(380, 380, 30, 380, 380, 540);
+      grad.addColorStop(0, '#4a1c14');
+      grad.addColorStop(1, '#1e0d0a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
+
+      // Glowing magma pools & cracks
+      ctx.strokeStyle = 'rgba(255, 107, 26, 0.45)';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 14; i++) {
+        const lx = (i * 127 + 40) % RACE_WIDTH;
+        const ly = (i * 191 + 50) % RACE_HEIGHT;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + 28, ly + 12);
+        ctx.lineTo(lx + 46, ly - 6);
+        ctx.stroke();
+      }
+    } else if (theme === 'candy') {
+      const grad = ctx.createLinearGradient(0, 0, 0, RACE_HEIGHT);
+      grad.addColorStop(0, '#ffe6f2');
+      grad.addColorStop(1, '#d4f5e9');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
+
+      // Pastel candy tiles & sprinkles
+      ctx.fillStyle = 'rgba(255, 159, 243, 0.16)';
+      for (let x = 0; x < RACE_WIDTH; x += 42) {
+        for (let y = 0; y < RACE_HEIGHT; y += 32) {
+          if ((Math.floor(x / 42) + Math.floor(y / 32)) % 2 === 0) {
+            ctx.fillRect(x, y, 42, 32);
+          }
+        }
+      }
+    } else if (theme === 'rainbow') {
+      // Deep starry cosmos!
+      const grad = ctx.createRadialGradient(380, 360, 20, 380, 360, 560);
+      grad.addColorStop(0, '#191645');
+      grad.addColorStop(0.65, '#0b0926');
+      grad.addColorStop(1, '#040312');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
+
+      // Starfield & nebula glow
+      const starCols = ['#ffffff', '#ffeaa7', '#74b9ff', '#ff9ff3'];
+      for (let i = 0; i < 140; i++) {
+        ctx.fillStyle = starCols[i % starCols.length];
+        const sx = (i * 97 + 13) % RACE_WIDTH;
+        const sy = (i * 163 + 29) % RACE_HEIGHT;
+        const sr = i % 7 === 0 ? 2.1 : 1.1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
       }
     } else if (theme === 'snow') {
       const grad = ctx.createLinearGradient(0, 0, 0, RACE_HEIGHT);
@@ -176,7 +287,6 @@ export class GameRenderer {
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, RACE_WIDTH, RACE_HEIGHT);
 
-      // Oblique foreshortened playmat checkerboard
       ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
       for (let x = 0; x < RACE_WIDTH; x += 40) {
         for (let y = 0; y < RACE_HEIGHT; y += 30) {
@@ -186,7 +296,6 @@ export class GameRenderer {
         }
       }
     } else {
-      // Vibrant 90s arcade green meadow!
       const grad = ctx.createRadialGradient(
         RACE_WIDTH * 0.45,
         RACE_HEIGHT * 0.45,
@@ -211,26 +320,30 @@ export class GameRenderer {
       }
     }
 
-    // 2. Oblique Ground-Plane Projection (`scale(1, CAMERA_PITCH_Y)`)!
-    // Everything drawn inside this save/restore block lies flat on the 3D ground tilted at ~41.4°!
+    // 2. Oblique Ground-Plane Projection (`scale(1, CAMERA_PITCH_Y)`)
     ctx.save();
     ctx.scale(1, CAMERA_PITCH_Y);
 
     // 3D Track Embankment & Shadow
-    this.strokeClosedLoop(ctx, geom.samples, trackWidth + 28, 'rgba(0, 0, 0, 0.34)', 2, 11);
+    this.strokeClosedLoop(ctx, geom.samples, trackWidth + 28, 'rgba(0, 0, 0, 0.36)', 2, 11);
     const deckWallColor =
-      theme === 'seaside'
+      theme === 'seaside' || theme === 'beach'
         ? '#1d5b87'
         : theme === 'snow'
           ? '#8ca6bd'
-          : theme === 'toyblock'
-            ? '#5c3c20'
-            : '#373d45';
+          : theme === 'volcano'
+            ? '#ff5200'
+            : theme === 'rainbow'
+              ? '#5f27cd'
+              : '#373d45';
     this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, deckWallColor, 0, 7);
 
-    // Curbs / Borders (automatically foreshortened vertically by CAMERA_PITCH_Y!)
-    if (theme === 'toyblock') {
-      const blockColors = ['#eb2f06', '#f6b93b', '#1e90ff', '#2ed573'];
+    // Curbs / Borders
+    if (theme === 'toyblock' || theme === 'rainbow') {
+      const blockColors =
+        theme === 'rainbow'
+          ? ['#ff3838', '#ff9f1a', '#fff200', '#32ff7e', '#18dcff', '#7d5fff', '#ff9ff3']
+          : ['#eb2f06', '#f6b93b', '#1e90ff', '#2ed573'];
       for (let i = 0; i < geom.samples.length; i += 3) {
         const p1 = geom.samples[i];
         const p2 = geom.samples[(i + 3) % geom.samples.length];
@@ -243,26 +356,53 @@ export class GameRenderer {
         ctx.strokeStyle = col;
         ctx.stroke();
 
-        const le = geom.leftEdge[i];
-        const re = geom.rightEdge[i];
-        for (const edgePt of [
-          { x: le.x + geom.normals[i].x * 5, y: le.y + geom.normals[i].y * 5 },
-          { x: re.x - geom.normals[i].x * 5, y: re.y - geom.normals[i].y * 5 },
-        ]) {
-          ctx.beginPath();
-          ctx.arc(edgePt.x, edgePt.y, 3.3, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255,255,255,0.5)';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-          ctx.lineWidth = 0.9;
-          ctx.stroke();
+        if (theme === 'toyblock') {
+          const le = geom.leftEdge[i];
+          const re = geom.rightEdge[i];
+          for (const edgePt of [
+            { x: le.x + geom.normals[i].x * 5, y: le.y + geom.normals[i].y * 5 },
+            { x: re.x - geom.normals[i].x * 5, y: re.y - geom.normals[i].y * 5 },
+          ]) {
+            ctx.beginPath();
+            ctx.arc(edgePt.x, edgePt.y, 3.3, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255,255,255,0.5)';
+            ctx.fill();
+          }
         }
       }
-    } else if (theme === 'seaside') {
+    } else if (theme === 'night') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#00e5ff');
+      ctx.save();
+      ctx.setLineDash([18, 18]);
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#ff007f');
+      ctx.restore();
+    } else if (theme === 'candy' || theme === 'sakura') {
       this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#ffffff');
       ctx.save();
       ctx.setLineDash([16, 16]);
-      this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#00a8ff');
+      this.strokeClosedLoop(
+        ctx,
+        geom.samples,
+        trackWidth + 18,
+        theme === 'candy' ? '#ff6bcb' : '#ff4d6d',
+      );
+      ctx.restore();
+    } else if (theme === 'volcano') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#2d3436');
+      ctx.save();
+      ctx.setLineDash([16, 16]);
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#ffa801');
+      ctx.restore();
+    } else if (theme === 'seaside' || theme === 'beach') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#ffffff');
+      ctx.save();
+      ctx.setLineDash([16, 16]);
+      this.strokeClosedLoop(
+        ctx,
+        geom.samples,
+        trackWidth + 18,
+        theme === 'beach' ? '#ff6b6b' : '#00a8ff',
+      );
       ctx.restore();
     } else if (theme === 'snow') {
       this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#f5f6fa');
@@ -271,7 +411,6 @@ export class GameRenderer {
       this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#54a0ff');
       ctx.restore();
     } else {
-      // Classic bold red & white alternating arcade racing kerbs!
       this.strokeClosedLoop(ctx, geom.samples, trackWidth + 18, '#ffffff');
       ctx.save();
       ctx.setLineDash([18, 18]);
@@ -280,7 +419,29 @@ export class GameRenderer {
     }
 
     // Road Surface
-    if (surface === 'asphalt') {
+    if (theme === 'rainbow') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth, '#2d246b');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth - 12, '#3d328c');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth * 0.45, 'rgba(116, 185, 255, 0.25)');
+    } else if (theme === 'night') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth, '#2c3342');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth - 10, '#353d4f');
+      ctx.save();
+      ctx.setLineDash([16, 18]);
+      this.strokeClosedLoop(ctx, geom.samples, 2.5, 'rgba(255, 242, 0, 0.45)');
+      ctx.restore();
+    } else if (theme === 'beach') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth, '#e1b168');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth - 10, '#edc37e');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth * 0.5, '#f5d193');
+    } else if (theme === 'volcano') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth, '#473632');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth - 10, '#59443e');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth * 0.5, '#695049');
+    } else if (theme === 'candy') {
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth, '#8a7ca8');
+      this.strokeClosedLoop(ctx, geom.samples, trackWidth - 10, '#9b8cb8');
+    } else if (surface === 'asphalt') {
       this.strokeClosedLoop(ctx, geom.samples, trackWidth, '#838992');
       this.strokeClosedLoop(ctx, geom.samples, trackWidth - 10, '#8d939c');
       this.strokeClosedLoop(ctx, geom.samples, trackWidth * 0.46, 'rgba(95, 100, 108, 0.45)');
@@ -294,33 +455,30 @@ export class GameRenderer {
       this.strokeClosedLoop(ctx, geom.samples, trackWidth * 0.5, '#d0edff');
     }
 
-    // Road grain texture (dithered arcade asphalt speckles!)
+    // Road grain speckles
     for (let i = 0; i < geom.samples.length; i++) {
       const s = geom.samples[i];
       const n = geom.normals[i];
       for (let g = 0; g < 4; g++) {
         const off = (((i * 37 + g * 23) % 100) / 100 - 0.5) * (trackWidth - 12);
         ctx.fillStyle =
-          surface === 'ice'
-            ? 'rgba(255, 255, 255, 0.5)'
-            : surface === 'dirt'
-              ? 'rgba(78, 40, 14, 0.28)'
-              : g % 2 === 0
-                ? 'rgba(255, 255, 255, 0.14)'
-                : 'rgba(50, 54, 60, 0.16)';
+          theme === 'rainbow'
+            ? 'rgba(255, 255, 255, 0.35)'
+            : surface === 'ice'
+              ? 'rgba(255, 255, 255, 0.5)'
+              : surface === 'dirt'
+                ? 'rgba(78, 40, 14, 0.28)'
+                : g % 2 === 0
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : 'rgba(50, 54, 60, 0.16)';
         ctx.fillRect(s.x + n.x * off, s.y + n.y * off, 2.2, 2.2);
       }
     }
 
-    // Crisp White Start / Finish Line across diagonal top-left straight
     this.drawStartFinishLineWorld(ctx, geom);
+    ctx.restore();
 
-    ctx.restore(); // Exit ground-plane Y-foreshortening! Now in upright screen space (760x720)!
-
-    // 3. Upright 3D Trackside Sponsor-Style Colorful Ribbon Walls (original labels!)
     this.drawUprightBannerWalls(ctx, geom);
-
-    // 4. Diagonal Top-Left 3D Stadium Grandstand & Elevated Pillar Marshall Box!
     this.drawDiagonalGrandstandStatic(ctx, theme);
   }
 
@@ -355,7 +513,6 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(angle);
-    // Crisp solid white control line + subtle black checker trim
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(-4.5, -halfW, 9, halfW * 2);
     ctx.fillStyle = '#1e272e';
@@ -372,7 +529,10 @@ export class GameRenderer {
 
     const m = geom.samples.length;
     const wallHeight = 14;
-    const panelColors = ['#e84118', '#1e90ff', '#fbc531', '#e84118'];
+    const panelColors =
+      geom.def.theme === 'night'
+        ? ['#00e5ff', '#7d5fff', '#ff007f', '#00e5ff']
+        : ['#e84118', '#1e90ff', '#fbc531', '#e84118'];
 
     for (const w of walls) {
       const edge = w.side === 'inner' ? geom.leftEdge : geom.rightEdge;
@@ -392,7 +552,6 @@ export class GameRenderer {
         const x2 = edge[i2].x + n2.x * sign * 9;
         const y2 = worldToScreenY(edge[i2].y + n2.y * sign * 9);
 
-        // Upright vertical 3D ribbon quad standing straight up (-wallHeight in screen Y!)
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
@@ -405,7 +564,6 @@ export class GameRenderer {
         ctx.strokeStyle = '#1e272e';
         ctx.stroke();
 
-        // Top white trim rail
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -416,18 +574,13 @@ export class GameRenderer {
     }
   }
 
-  /**
-   * Diagonal 3D Stadium Grandstand across the top-left corner + Elevated Pillar Marshall Box!
-   */
   private drawDiagonalGrandstandStatic(ctx: CanvasRenderingContext2D, theme: string): void {
-    // Front wall runs diagonally from screen (0, 188) to (255, 0)
     const Ax = 0;
     const Ay = 188;
     const Bx = 255;
     const By = 0;
     const wallH = 22;
 
-    // Ground shadow in front of grandstand
     ctx.beginPath();
     ctx.moveTo(Ax, Ay);
     ctx.lineTo(Bx, By);
@@ -437,17 +590,15 @@ export class GameRenderer {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
     ctx.fill();
 
-    // Bleacher seating triangle filling top-left corner (0,0) -> (Bx, 0) -> (0, Ay - wallH)
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(Bx, 0);
     ctx.lineTo(0, Ay - wallH);
     ctx.closePath();
-    ctx.fillStyle = theme === 'snow' ? '#dfe6e9' : '#f1f2f6';
+    ctx.fillStyle = theme === 'night' || theme === 'rainbow' ? '#2c3e50' : '#f1f2f6';
     ctx.fill();
 
-    // Diagonal stepped bleacher rows
-    ctx.strokeStyle = '#b2bec3';
+    ctx.strokeStyle = theme === 'night' || theme === 'rainbow' ? '#576574' : '#b2bec3';
     ctx.lineWidth = 2;
     for (let r = 1; r <= 7; r++) {
       const frac = r / 8;
@@ -457,7 +608,6 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Upright 3D Front Stadium Wall + Colorful Racing Banner Panels!
     ctx.beginPath();
     ctx.moveTo(Ax, Ay);
     ctx.lineTo(Bx, By);
@@ -470,7 +620,6 @@ export class GameRenderer {
     ctx.strokeStyle = '#2d3436';
     ctx.stroke();
 
-    // Colorful banner billboards mounted on front wall
     const segs = 5;
     for (let s = 0; s < segs; s++) {
       const t1 = (s + 0.08) / segs;
@@ -493,23 +642,19 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Elevated 3D Pillar Marshall Box jutting out at midpoint of diagonal wall!
     const mx = 142;
-    const my = 122; // Ground base of support pillar
-    // Shadow
+    const my = 122;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
     ctx.beginPath();
     ctx.ellipse(mx + 6, my + 4, 18, 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Concrete support pillar
     ctx.fillStyle = '#95a5a6';
     ctx.strokeStyle = '#2d3436';
     ctx.lineWidth = 1.6;
     ctx.fillRect(mx - 6, my - 26, 12, 28);
     ctx.strokeRect(mx - 6, my - 26, 12, 28);
 
-    // 3D Isometric Booth Box perched on pillar (y: my - 46 .. my - 22)
     ctx.beginPath();
     ctx.moveTo(mx - 20, my - 34);
     ctx.lineTo(mx, my - 22);
@@ -520,7 +665,6 @@ export class GameRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Left & Right vertical booth walls
     ctx.beginPath();
     ctx.moveTo(mx - 20, my - 34);
     ctx.lineTo(mx, my - 22);
@@ -555,7 +699,6 @@ export class GameRenderer {
     ];
     const headColors = ['#ffeaa7', '#fab1a0', '#74b9ff', '#f8c291', '#ffffff'];
 
-    // Dense diagonal crowd rows packed inside top-left triangle (0,0)-(242,0)-(0,158)!
     let idx = 0;
     for (let row = 0; row < 7; row++) {
       const rowFrac = (row + 1.1) / 8.2;
@@ -569,7 +712,6 @@ export class GameRenderer {
         if (sx > 242 || sy > 162) continue;
 
         const hop = Math.sin(animTime * 6.5 + idx * 1.1) * 1.5;
-        // Upright little spectator body + head (3/4 standing posture!)
         ctx.fillStyle = bodyColors[idx % bodyColors.length];
         drawRoundRect(ctx, sx - 3.4, sy - 2 + hop, 6.8, 7.5, 2.5);
         ctx.fill();
@@ -586,10 +728,8 @@ export class GameRenderer {
       }
     }
 
-    // Little Green Animal Marshall standing upright inside the Elevated Marshall Booth!
     const mx = 142;
     const my = 86 + Math.sin(animTime * 5) * 1.2;
-    // Green cat/bear marshall torso & head
     ctx.fillStyle = '#2ecc71';
     drawRoundRect(ctx, mx - 4.5, my - 4, 9, 9, 3);
     ctx.fill();
@@ -602,7 +742,6 @@ export class GameRenderer {
     ctx.fillStyle = '#2ecc71';
     ctx.fill();
     ctx.stroke();
-    // Pointy ears
     for (const s of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(mx + s * 4, my - 11);
@@ -613,7 +752,6 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Waving checkered flag over the track!
     const wave = Math.sin(animTime * 7.5) * 0.32;
     ctx.save();
     ctx.translate(mx + 6, my - 5);
@@ -634,10 +772,6 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  /**
-   * Draw 3D Upright Obstacles in Screen Space at `(obs.x, worldToScreenY(obs.y))`!
-   * Conical tall pine trees, 3-tier stacked elliptical tires, 3D cylinders!
-   */
   private drawObstacle3D(ctx: CanvasRenderingContext2D, obs: TrackObstacle): void {
     const sx = obs.x;
     const sy = worldToScreenY(obs.y, 0);
@@ -672,7 +806,6 @@ export class GameRenderer {
       const by = worldToScreenY(obs.y + Math.sin(angle) * len * 0.5);
       const barH = 11;
 
-      // Shadow
       ctx.strokeStyle = 'rgba(0,0,0,0.32)';
       ctx.lineWidth = 8;
       ctx.lineCap = 'round';
@@ -681,7 +814,6 @@ export class GameRenderer {
       ctx.lineTo(bx + 3, by + 3);
       ctx.stroke();
 
-      // Upright 3D hazard barrier wall
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
@@ -697,21 +829,17 @@ export class GameRenderer {
     }
 
     if (obs.type === 'tireStack') {
-      // 3-tier stacked 3D tires with oblique elliptical top (`ry = rx * 0.65`)!
       const rx = obs.radius * 0.92;
       const ry = rx * 0.66;
       const baseColor = obs.color ?? '#f1c40f';
 
-      // Ground shadow
       ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
       ctx.beginPath();
       ctx.ellipse(sx + 4, sy + 3, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 3 stacked tires going straight UP (-Y)!
       for (let tier = 0; tier < 3; tier++) {
         const ty = sy - tier * 5.2;
-        // Cylinder side thickness
         ctx.fillStyle = baseColor;
         ctx.strokeStyle = '#182026';
         ctx.lineWidth = 1.4;
@@ -722,14 +850,12 @@ export class GameRenderer {
         ctx.fill();
         ctx.stroke();
 
-        // Top face of this tire tier
         ctx.beginPath();
         ctx.ellipse(sx, ty - 2.4, rx, ry, 0, 0, Math.PI * 2);
         ctx.fillStyle = baseColor;
         ctx.fill();
         ctx.stroke();
 
-        // Dark hollow tire center
         ctx.beginPath();
         ctx.ellipse(sx, ty - 2.4, rx * 0.46, ry * 0.46, 0, 0, Math.PI * 2);
         ctx.fillStyle = '#222831';
@@ -749,7 +875,6 @@ export class GameRenderer {
       ctx.ellipse(sx + 4, sy + 3, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Upright cylinder body
       ctx.beginPath();
       ctx.moveTo(sx - rx, sy);
       ctx.lineTo(sx - rx, sy - h);
@@ -763,11 +888,9 @@ export class GameRenderer {
       ctx.strokeStyle = '#182026';
       ctx.stroke();
 
-      // Specular vertical highlight & drum ribs
       ctx.fillStyle = 'rgba(255,255,255,0.28)';
       ctx.fillRect(sx - rx * 0.55, sy - h, rx * 0.34, h);
 
-      // Top lid ellipse
       ctx.beginPath();
       ctx.ellipse(sx, sy - h, rx, ry, 0, 0, Math.PI * 2);
       ctx.fillStyle = col;
@@ -776,15 +899,114 @@ export class GameRenderer {
       return;
     }
 
-    // Tall Upright Conical Evergreen / Autumn / Snow Pine Trees! (Just like the center forest in the screenshot!)
+    if (obs.type === 'palmTree') {
+      const r = obs.radius;
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(sx + 8, sy + 2, r * 0.9, r * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Curved tropical palm trunk
+      ctx.strokeStyle = '#a66838';
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(sx + 7, sy - 22, sx + 4, sy - 44);
+      ctx.stroke();
+
+      // 6 arching green palm fronds + coconuts!
+      const topX = sx + 4;
+      const topY = sy - 44;
+      for (let f = 0; f < 6; f++) {
+        const ang = (f / 6) * Math.PI * 2 + 0.3;
+        const ex = topX + Math.cos(ang) * r * 1.1;
+        const ey = topY + Math.sin(ang) * r * 0.55 + 6;
+        ctx.beginPath();
+        ctx.moveTo(topX, topY);
+        ctx.quadraticCurveTo((topX + ex) * 0.5, topY - 7, ex, ey);
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = f % 2 === 0 ? '#2ed573' : '#20bf6b';
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#5c3c20';
+      ctx.beginPath();
+      ctx.arc(topX - 2, topY + 2, 3.2, 0, Math.PI * 2);
+      ctx.arc(topX + 3, topY + 3, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (obs.type === 'sakuraTree') {
+      const r = obs.radius;
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(sx + 5, sy + 2, r * 0.9, r * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#5d4037';
+      drawRoundRect(ctx, sx - 4, sy - 18, 8, 19, 2);
+      ctx.fill();
+
+      // Fluffy 3D pink cherry blossom clouds!
+      const puffs: [number, number, number, string][] = [
+        [-r * 0.45, -24, r * 0.58, '#ff85a2'],
+        [r * 0.45, -23, r * 0.56, '#ff85a2'],
+        [0, -21, r * 0.65, '#ff9ebb'],
+        [-r * 0.25, -33, r * 0.55, '#ffb8d1'],
+        [r * 0.28, -32, r * 0.52, '#ffb8d1'],
+        [0, -38, r * 0.52, '#ffd6e5'],
+      ];
+      for (const [px, py, pr, col] of puffs) {
+        ctx.beginPath();
+        ctx.arc(sx + px, sy + py, pr, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(130, 35, 65, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      return;
+    }
+
+    if (obs.type === 'lavaRock') {
+      const r = obs.radius;
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.beginPath();
+      ctx.ellipse(sx + 4, sy + 2, r, r * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Jagged basalt spire with glowing magma crack!
+      ctx.beginPath();
+      ctx.moveTo(sx - r * 0.9, sy);
+      ctx.lineTo(sx - r * 0.55, sy - 26);
+      ctx.lineTo(sx - r * 0.1, sy - 38);
+      ctx.lineTo(sx + r * 0.45, sy - 28);
+      ctx.lineTo(sx + r * 0.9, sy);
+      ctx.closePath();
+      ctx.fillStyle = '#2f3542';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#14181c';
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ff6b1a';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx - 2, sy - 30);
+      ctx.lineTo(sx + 3, sy - 16);
+      ctx.lineTo(sx - 4, sy - 5);
+      ctx.stroke();
+      return;
+    }
+
+    // Tall Upright Conical Evergreen / Autumn / Snow Pine Trees!
     const r = obs.radius;
-    // Foreshortened elliptical ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
     ctx.beginPath();
     ctx.ellipse(sx + 5, sy + 2, r * 0.85, r * 0.52, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Visible vertical brown tree trunk standing out of the ground!
     ctx.fillStyle = '#8c3b16';
     ctx.strokeStyle = '#3d1908';
     ctx.lineWidth = 1.2;
@@ -799,7 +1021,6 @@ export class GameRenderer {
     };
     const pal = palettes[obs.type] ?? palettes.tree;
 
-    // 4 stacked upright conical pine tiers pointing SKYWARD (-Y)!
     const tiers = 4;
     for (let t = 0; t < tiers; t++) {
       const baseY = sy - 9 - t * 11;
@@ -809,7 +1030,6 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.moveTo(sx, tipY);
       ctx.quadraticCurveTo(sx + halfW * 0.55, baseY - 6, sx + halfW, baseY);
-      // Scalloped pine bough bottom edge
       ctx.quadraticCurveTo(sx + halfW * 0.45, baseY + 4, sx, baseY + 2);
       ctx.quadraticCurveTo(sx - halfW * 0.45, baseY + 4, sx - halfW, baseY);
       ctx.quadraticCurveTo(sx - halfW * 0.55, baseY - 6, sx, tipY);
@@ -825,7 +1045,6 @@ export class GameRenderer {
       ctx.strokeStyle = 'rgba(15, 35, 18, 0.75)';
       ctx.stroke();
 
-      // Snow cap on snowPine tiers
       if (obs.type === 'snowPine') {
         ctx.beginPath();
         ctx.moveTo(sx, tipY);
@@ -882,24 +1101,22 @@ export class GameRenderer {
     const bg = this.getTrackCanvas(state.geom);
     ctx.drawImage(bg, 0, 0, RACE_WIDTH, RACE_HEIGHT);
 
-    // Animated water sparkles for seaside
-    if (state.geom.def.theme === 'seaside') {
+    const theme = state.geom.def.theme;
+    if (theme === 'seaside' || theme === 'beach') {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-      for (let i = 0; i < 22; i++) {
+      for (let i = 0; i < 20; i++) {
         const sx = ((i * 117 + Math.floor(state.animTime * 24)) % (RACE_WIDTH - 40)) + 20;
         const sy = ((i * 193) % (RACE_HEIGHT - 40)) + 20;
         const pulse = Math.sin(state.animTime * 4.5 + i) * 0.5 + 0.5;
-        ctx.globalAlpha = pulse * 0.45;
+        ctx.globalAlpha = pulse * 0.4;
         drawRoundRect(ctx, sx, sy, 14, 2.2, 1);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
     }
 
-    // Animated cheering diagonal crowd & marshall waving flag
     this.drawDiagonalSpectatorsAndMarshall(ctx, state.animTime);
 
-    // Skid marks projected onto tilted ground plane
     ctx.lineCap = 'round';
     for (const skid of state.skids) {
       ctx.strokeStyle = skid.color;
@@ -910,7 +1127,6 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Mouse mode visual aiming guide
     const p1 = state.karts.find((k) => k.isPlayer && k.playerIndex === 0);
     if (
       state.screen === 'racing' &&
@@ -935,7 +1151,6 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Particles projected to oblique screen coords
     for (const p of state.particles) {
       const t = 1 - p.life / p.maxLife;
       const sx = p.x;
@@ -964,8 +1179,6 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // UNIFIED 3D DEPTH SORT: Sort all 3D Obstacles AND Karts together by world Y!
-    // Karts driving behind the center pine forest pass naturally behind the tall treetops!
     type DepthItem =
       | { kind: 'obs'; y: number; obs: TrackObstacle }
       | { kind: 'kart'; y: number; kart: KartState };
@@ -987,8 +1200,8 @@ export class GameRenderer {
       }
     }
 
-    // Ambient weather overlay
-    if (state.geom.def.theme === 'snow') {
+    // Dynamic ambient atmosphere per theme!
+    if (theme === 'snow') {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
       for (let i = 0; i < 34; i++) {
         const sx = (i * 89 + state.animTime * (18 + (i % 4) * 5) + Math.sin(state.animTime * 2 + i) * 14) % RACE_WIDTH;
@@ -997,9 +1210,12 @@ export class GameRenderer {
         ctx.arc(sx, sy, 1.6 + (i % 3) * 0.7, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (state.geom.def.theme === 'autumn') {
-      const leafCols = ['#f39c12', '#e67e22', '#e74c3c'];
-      for (let i = 0; i < 16; i++) {
+    } else if (theme === 'autumn' || theme === 'sakura') {
+      const leafCols =
+        theme === 'sakura'
+          ? ['#ffb8d1', '#ff85a2', '#ffe0ec']
+          : ['#f39c12', '#e67e22', '#e74c3c'];
+      for (let i = 0; i < 20; i++) {
         const lx = (i * 131 + state.animTime * 28 + Math.sin(state.animTime * 2.5 + i) * 20) % RACE_WIDTH;
         const ly = (i * 97 + state.animTime * 34) % RACE_HEIGHT;
         ctx.save();
@@ -1011,9 +1227,18 @@ export class GameRenderer {
         ctx.fill();
         ctx.restore();
       }
+    } else if (theme === 'volcano') {
+      // Rising glowing lava embers!
+      for (let i = 0; i < 22; i++) {
+        const ex = (i * 97 + Math.sin(state.animTime * 3 + i) * 16 + RACE_WIDTH) % RACE_WIDTH;
+        const ey = RACE_HEIGHT - ((i * 73 + state.animTime * 48) % RACE_HEIGHT);
+        ctx.fillStyle = i % 2 === 0 ? '#ff9f1a' : '#ff3838';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    // Boost speed-lines around edges when 1P is boosting
     if (p1 && p1.boostTimer > 0 && state.screen === 'racing') {
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
@@ -1135,7 +1360,6 @@ export class GameRenderer {
     const x0 = RACE_WIDTH;
     const p1 = state.karts.find((k) => k.isPlayer && k.playerIndex === 0) ?? state.karts[0];
 
-    // Bright cyan-blue metallic bevel frame
     const grad = ctx.createLinearGradient(x0, 0, CANVAS_WIDTH, 0);
     grad.addColorStop(0, '#54d2ff');
     grad.addColorStop(0.2, '#2bb8f5');
@@ -1144,7 +1368,6 @@ export class GameRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(x0, 0, HUD_WIDTH, RACE_HEIGHT);
 
-    // Metallic bevel highlights
     ctx.strokeStyle = '#b5eeff';
     ctx.lineWidth = 3;
     ctx.strokeRect(x0 + 2, 2, HUD_WIDTH - 4, RACE_HEIGHT - 4);
@@ -1152,7 +1375,7 @@ export class GameRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(x0 + 5, 5, HUD_WIDTH - 10, RACE_HEIGHT - 10);
 
-    // 1. Top: Sky-cyan Character Bust Portrait Box (with steering wheel & turning head!)
+    // 1. Top: Front-camera Character Bust Portrait
     const fx = x0 + 20;
     const fy = 16;
     const fw = HUD_WIDTH - 40;
@@ -1163,7 +1386,6 @@ export class GameRenderer {
     ctx.fillStyle = portGrad;
     ctx.fillRect(fx, fy, fw, fh);
 
-    // Recessed bevel border
     ctx.strokeStyle = '#0a5278';
     ctx.lineWidth = 2.5;
     ctx.strokeRect(fx, fy, fw, fh);
@@ -1174,7 +1396,6 @@ export class GameRenderer {
       ctx.rect(fx + 2, fy + 2, fw - 4, fh - 4);
       ctx.clip();
       const blink = Math.sin(state.animTime * 1.9) > 0.97;
-      // Front-facing dashboard camera: driver steering right turns toward their right (screen left = -steerInput)
       drawAnimalFace(ctx, p1.character, fx + fw * 0.5, fy + fh * 0.52, 40, -p1.steerInput, {
         blink,
         boosting: p1.boostTimer > 0,
@@ -1184,7 +1405,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // 2. Middle: Black Digital LED Frame (Player Name, Remaining Lap, Lap Time, Horizontal/Vertical Speed Gauge)
+    // 2. Middle: Black Digital LED Frame
     const mx = x0 + 14;
     const my = 154;
     const mw = HUD_WIDTH - 28;
@@ -1201,13 +1422,11 @@ export class GameRenderer {
     const remaining = Math.max(1, totalLaps - currentLap + 1);
     const currentLapMs = p1 ? Math.max(0, state.raceElapsedMs - p1.currentLapStartMs) : 0;
 
-    // Player Name in warm yellow
     ctx.fillStyle = '#ffee33';
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(playerName, mx + mw * 0.5, my + 28);
 
-    // Remaining Lap (`09 Lap` in 7-segment green LEDs, or `Final Lap` in red/yellow!)
     if (remaining === 1) {
       ctx.fillStyle = '#ff4d4d';
       ctx.font = 'italic 900 23px sans-serif';
@@ -1221,7 +1440,6 @@ export class GameRenderer {
       ctx.fillText('Lap', mx + 82, my + 65);
     }
 
-    // Lap Time label + 7-segment digital `00:03:19`
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 17px sans-serif';
     ctx.textAlign = 'left';
@@ -1229,12 +1447,18 @@ export class GameRenderer {
 
     drawSevenSegmentText(ctx, formatTimeMs(currentLapMs), mx + 12, my + 104, 15, 25, '#18ff6d');
 
-    // Speed label + LED Segment Bar Gauge
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 17px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('Speed', mx + 12, my + 152);
-    if (p1 && p1.boostTimer > 0) {
+
+    // BRAKE / TURBO LED Status Lamps!
+    if (p1 && p1.isBraking) {
+      ctx.fillStyle = '#ff2e2e';
+      ctx.font = '900 12px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('BRAKE', mx + mw - 10, my + 152);
+    } else if (p1 && p1.boostTimer > 0) {
       ctx.fillStyle = '#ffa801';
       ctx.font = '900 12px sans-serif';
       ctx.textAlign = 'right';
@@ -1262,7 +1486,6 @@ export class GameRenderer {
       ctx.fillRect(sx, barY, segW, segH);
     }
 
-    // Thin Drift-Boost charge strip under Speed gauge
     const chargeRatio = p1
       ? p1.boostTimer > 0
         ? 1
@@ -1276,7 +1499,7 @@ export class GameRenderer {
       ctx.fillRect(startBarX, my + 200, (mw - 24) * chargeRatio, 7);
     }
 
-    // 3. Bottom: Best 8 in Crisp 7-Segment Green/Yellow LED Digits!
+    // 3. Bottom: Best 8
     const bx = x0 + 14;
     const by = 394;
     const bw = HUD_WIDTH - 28;
@@ -1318,7 +1541,6 @@ export class GameRenderer {
       }
     }
 
-    // 4. Corner small Mute & Pause buttons
     const muteBtn: UiButton = { id: 'hud_mute', x: x0 + 14, y: 674, w: 80, h: 34 };
     const pauseBtn: UiButton = { id: 'hud_pause', x: x0 + 106, y: 674, w: 80, h: 34 };
     this.drawMetallicButton(
@@ -1379,7 +1601,6 @@ export class GameRenderer {
     drawRoundRect(ctx, btn.x, btn.y, btn.w, btn.h, 8);
     ctx.stroke();
 
-    // Clear Keyboard / Gamepad focus cursor indicator `▶`
     if (focused) {
       ctx.save();
       ctx.shadowColor = '#fff200';
@@ -1390,18 +1611,20 @@ export class GameRenderer {
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      ctx.fillStyle = '#fff200';
-      ctx.strokeStyle = '#14181c';
-      ctx.lineWidth = 2;
-      const cx = btn.x + 14;
-      const cy = btn.y + btn.h * 0.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - 5, cy - 6);
-      ctx.lineTo(cx + 5, cy);
-      ctx.lineTo(cx - 5, cy + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      if (btn.w >= 64) {
+        ctx.fillStyle = '#fff200';
+        ctx.strokeStyle = '#14181c';
+        ctx.lineWidth = 2;
+        const cx = btn.x + 12;
+        const cy = btn.y + btn.h * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 4, cy - 5);
+        ctx.lineTo(cx + 5, cy);
+        ctx.lineTo(cx - 4, cy + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1467,7 +1690,6 @@ export class GameRenderer {
     ctx.strokeStyle = '#7f8791';
     ctx.stroke();
 
-    // 5 animal racers lined up in 3/4 oblique 3D karts!
     CHARACTERS.forEach((char, idx) => {
       const kx = 148 + idx * 166;
       const screenKy = 566 + Math.sin(state.animTime * 4 + idx) * 4;
@@ -1481,7 +1703,7 @@ export class GameRenderer {
         y: screenToWorldY(screenKy),
         vx: 0,
         vy: 0,
-        heading: 0.42 + Math.sin(state.animTime * 1.8 + idx) * 0.22, // Angled 3/4 toward viewer!
+        heading: 0.42 + Math.sin(state.animTime * 1.8 + idx) * 0.22,
         steerInput: Math.sin(state.animTime * 2.2 + idx) * 0.35,
         speed: 180,
         zOffset: 0,
@@ -1489,6 +1711,9 @@ export class GameRenderer {
         wheelSpin: state.animTime * 6,
         bodyRoll: 0,
         throttleAmount: 0.85,
+        isBraking: false,
+        brakeIntensity: 0,
+        brakeStopHoldTimer: 0,
         isDrifting: false,
         driftDir: 0,
         driftCharge: 0,
@@ -1536,16 +1761,16 @@ export class GameRenderer {
     ctx.font = '900 17px sans-serif';
     ctx.lineWidth = 4;
     ctx.strokeStyle = '#ffffff';
-    ctx.strokeText('FOREST KART ’99 — 斜め俯瞰1画面レトロカートレース', CANVAS_WIDTH * 0.5, 176);
+    ctx.strokeText('FOREST KART ’99 — 全12コース収録！斜め俯瞰レトロカート', CANVAS_WIDTH * 0.5, 176);
     ctx.fillStyle = '#14181c';
-    ctx.fillText('FOREST KART ’99 — 斜め俯瞰1画面レトロカートレース', CANVAS_WIDTH * 0.5, 176);
+    ctx.fillText('FOREST KART ’99 — 全12コース収録！斜め俯瞰レトロカート', CANVAS_WIDTH * 0.5, 176);
     ctx.restore();
 
     const btnW = 344;
     const btnH = 50;
     const btnX = CANVAS_WIDTH * 0.5 - btnW * 0.5;
     const modes: { id: string; label: string; accent?: boolean }[] = [
-      { id: 'mode_gp', label: 'グランプリ', accent: true },
+      { id: 'mode_gp', label: 'グランプリ (全12コース)', accent: true },
       { id: 'mode_vs', label: '対戦モード (1P vs CPU / 2P)' },
       { id: 'mode_ta', label: 'タイムアタック' },
       { id: 'mode_rec', label: '記録を見る' },
@@ -1563,22 +1788,22 @@ export class GameRenderer {
     });
 
     ctx.save();
-    ctx.fillStyle = 'rgba(15, 20, 28, 0.76)';
-    drawRoundRect(ctx, 332, 660, 478, 40, 8);
+    ctx.fillStyle = 'rgba(15, 20, 28, 0.78)';
+    drawRoundRect(ctx, 326, 658, 488, 44, 8);
     ctx.fill();
     ctx.fillStyle = '#f5f6fa';
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 11.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(
-      'メニュー: 矢印 / WASD / パッド十字で選択 ・ Enter / Space / Aボタンで決定',
-      571,
-      673,
+      'アクセル: ↑/W/Aボタン/左クリック  |  ブレーキ: X/C/Ctrl/↓/Bボタン/右クリック',
+      570,
+      672,
     );
     ctx.fillStyle = '#ffd32a';
     ctx.fillText(
-      'レース: 矢印 / スティックで走行 ・ Space / Shift / R1でドリフト＆ミニターボ',
-      571,
+      'ドリフト＆ターボ: Space / Shift / Z / R1 / 左右同時クリック',
+      570,
       689,
     );
     ctx.restore();
@@ -1589,7 +1814,7 @@ export class GameRenderer {
         : '操作: キーボード / パッド (切替)';
     this.drawMetallicButton(
       ctx,
-      { id: 'title_ctrl', x: 20, y: 660, w: 302, h: 40 },
+      { id: 'title_ctrl', x: 18, y: 660, w: 300, h: 40 },
       ctrlLabel,
       state.hoverButtonId,
       state.focusedButtonId,
@@ -1597,7 +1822,7 @@ export class GameRenderer {
     );
     this.drawMetallicButton(
       ctx,
-      { id: 'title_mute', x: 820, y: 660, w: 120, h: 40 },
+      { id: 'title_mute', x: 822, y: 660, w: 120, h: 40 },
       state.storage.muted ? 'サウンド: OFF' : 'サウンド: ON',
       state.hoverButtonId,
       state.focusedButtonId,
@@ -1745,7 +1970,7 @@ export class GameRenderer {
       ctx.fillText(char.species, cx, cy + 68);
     });
 
-    // Right Middle: Class & Mode Options
+    // Right Middle: Class & Cup / Track Options
     ctx.fillStyle = 'rgba(11, 16, 24, 0.82)';
     drawRoundRect(ctx, 360, 326, 544, 212, 10);
     ctx.fill();
@@ -1755,7 +1980,7 @@ export class GameRenderer {
 
     ctx.fillStyle = '#ffd32a';
     ctx.font = 'bold 16px sans-serif';
-    ctx.fillText('クラス選択', 632, 352);
+    ctx.fillText('クラス＆コース設定', 632, 352);
 
     const classes: { id: CcClass; label: string; desc: string }[] = [
       { id: '50cc', label: '50cc Class', desc: '遅め・初心者向け' },
@@ -1776,49 +2001,77 @@ export class GameRenderer {
       );
       ctx.fillStyle = '#d2dae2';
       ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
       ctx.fillText(c.desc, bx + 78, 434);
     });
 
     if (state.mode === 'versus_cpu' || state.mode === 'versus_2p') {
       this.drawMetallicButton(
         ctx,
-        { id: 'toggle_vs_type', x: 384, y: 466, w: 230, h: 42 },
-        state.mode === 'versus_2p' ? '形式: ローカル2P対戦' : '形式: 1P vs CPU',
+        { id: 'toggle_vs_type', x: 384, y: 466, w: 196, h: 42 },
+        state.mode === 'versus_2p' ? '形式: ローカル2P' : '形式: 1P vs CPU',
+        state.hoverButtonId,
+        state.focusedButtonId,
+        13.5,
+      );
+      const tDef = TRACK_GEOMETRIES[state.selectedTrackIdx].def;
+      this.drawMetallicButton(
+        ctx,
+        { id: 'prev_track', x: 590, y: 466, w: 40, h: 42 },
+        '◀',
         state.hoverButtonId,
         state.focusedButtonId,
         14,
       );
-      const trackName = TRACK_GEOMETRIES[state.selectedTrackIdx].def.name;
       this.drawMetallicButton(
         ctx,
-        { id: 'cycle_track', x: 632, y: 466, w: 250, h: 42 },
-        `コース: ${trackName}`,
+        { id: 'cycle_track', x: 636, y: 466, w: 246, h: 42 },
+        `R${tDef.roundNumber}: ${tDef.name} ▶`,
         state.hoverButtonId,
         state.focusedButtonId,
-        14,
+        13.5,
       );
     } else if (state.mode === 'timeattack') {
-      const trackName = TRACK_GEOMETRIES[state.selectedTrackIdx].def.name;
+      const tDef = TRACK_GEOMETRIES[state.selectedTrackIdx].def;
       this.drawMetallicButton(
         ctx,
-        { id: 'cycle_track', x: 384, y: 466, w: 280, h: 42 },
-        `コース: ${trackName}`,
+        { id: 'prev_track', x: 384, y: 466, w: 42, h: 42 },
+        '◀',
         state.hoverButtonId,
         state.focusedButtonId,
         14,
       );
       this.drawMetallicButton(
         ctx,
-        { id: 'toggle_ta_laps', x: 682, y: 466, w: 200, h: 42 },
+        { id: 'cycle_track', x: 432, y: 466, w: 268, h: 42 },
+        `R${tDef.roundNumber}: ${tDef.name} ▶`,
+        state.hoverButtonId,
+        state.focusedButtonId,
+        14,
+      );
+      this.drawMetallicButton(
+        ctx,
+        { id: 'toggle_ta_laps', x: 712, y: 466, w: 170, h: 42 },
         `周回数: ${state.storage.timeAttackLaps}周`,
         state.hoverButtonId,
         state.focusedButtonId,
         14,
       );
     } else {
-      ctx.fillStyle = '#d2dae2';
-      ctx.font = '13px sans-serif';
-      ctx.fillText('全6ラウンドのグランプリに挑戦！Esc / Bボタンでタイトルに戻れます。', 632, 488);
+      const cupLabel =
+        state.gpCup === 'forest_cup'
+          ? 'カップ選択: フォレストカップ (ROUND 1〜6)'
+          : state.gpCup === 'starlight_cup'
+            ? 'カップ選択: スターライトカップ (ROUND 7〜12 ★新コース)'
+            : 'カップ選択: オールツアーGP (全12ラウンド制覇！)';
+      this.drawMetallicButton(
+        ctx,
+        { id: 'toggle_gp_cup', x: 384, y: 466, w: 498, h: 44 },
+        cupLabel,
+        state.hoverButtonId,
+        state.focusedButtonId,
+        15,
+      );
     }
 
     this.drawMetallicButton(
@@ -1848,45 +2101,46 @@ export class GameRenderer {
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
     ctx.fillStyle = '#ffd32a';
-    ctx.font = '900 32px sans-serif';
+    ctx.font = '900 28px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('コース別 ベストラップ記録', CANVAS_WIDTH * 0.5, 58);
+    ctx.fillText('全12コース ベストラップ記録', CANVAS_WIDTH * 0.5, 46);
 
+    // Clean 3 columns × 4 rows grid displaying all 12 courses on 1 screen!
     TRACK_GEOMETRIES.forEach((tg, idx) => {
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      const x = 60 + col * 430;
-      const y = 100 + row * 165;
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const x = 28 + col * 306;
+      const y = 78 + row * 134;
       ctx.fillStyle = 'rgba(11, 15, 22, 0.86)';
-      drawRoundRect(ctx, x, y, 410, 145, 10);
+      drawRoundRect(ctx, x, y, 292, 120, 9);
       ctx.fill();
-      ctx.strokeStyle = '#74b9ff';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = idx >= 6 ? '#ff9ff3' : '#74b9ff';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
 
-      ctx.fillStyle = '#74b9ff';
-      ctx.font = 'bold 18px sans-serif';
+      ctx.fillStyle = idx >= 6 ? '#ff9ff3' : '#74b9ff';
+      ctx.font = 'bold 14px sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`ROUND ${tg.def.roundNumber}: ${tg.def.name}`, x + 18, y + 32);
+      ctx.fillText(`R${tg.def.roundNumber}: ${tg.def.name}`, x + 12, y + 23);
 
       const rec = state.storage.trackBests[tg.def.id];
       if (rec) {
         const ch = getCharacterById(rec.characterId);
-        drawAnimalFace(ctx, ch, x + 52, y + 92, 26, 0);
-        drawSevenSegmentText(ctx, formatTimeMs(rec.timeMs), x + 98, y + 66, 15, 24, '#18ff6d');
+        drawAnimalFace(ctx, ch, x + 38, y + 74, 21, 0);
+        drawSevenSegmentText(ctx, formatTimeMs(rec.timeMs), x + 72, y + 50, 12.5, 20, '#18ff6d');
         ctx.fillStyle = '#ffffff';
-        ctx.font = '14px sans-serif';
-        ctx.fillText(`${rec.playerName} (${rec.ccClass})`, x + 98, y + 118);
+        ctx.font = '12px sans-serif';
+        ctx.fillText(`${rec.playerName} (${rec.ccClass})`, x + 72, y + 96);
       } else {
         ctx.fillStyle = '#636e72';
-        ctx.font = 'bold 22px monospace';
-        ctx.fillText('--:--:--  (記録なし)', x + 24, y + 92);
+        ctx.font = 'bold 16px monospace';
+        ctx.fillText('--:--:-- (記録なし)', x + 18, y + 74);
       }
     });
 
     this.drawMetallicButton(
       ctx,
-      { id: 'records_back', x: CANVAS_WIDTH * 0.5 - 120, y: 625, w: 240, h: 50 },
+      { id: 'records_back', x: CANVAS_WIDTH * 0.5 - 120, y: 632, w: 240, h: 48 },
       'タイトルへ戻る',
       state.hoverButtonId,
       state.focusedButtonId,
@@ -1962,7 +2216,7 @@ export class GameRenderer {
 
     ctx.fillStyle = '#808e9b';
     ctx.font = '14px sans-serif';
-    ctx.fillText('ボタン・キー・クリックでスキップ (5灯消灯と同時にアクセルでロケットスタート！)', CANVAS_WIDTH * 0.5, 648);
+    ctx.fillText('ボタン・キー・クリックでスキップ (急カーブ手前はブレーキ X / Ctrl / ↓ で鋭く曲がれる！)', CANVAS_WIDTH * 0.5, 648);
   }
 
   private renderPauseOverlay(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
@@ -2077,7 +2331,8 @@ export class GameRenderer {
     ctx.fillText(statusMsg, CANVAS_WIDTH * 0.5, 575);
 
     if (state.mode === 'grandprix' && cleared) {
-      const isFinalRound = state.roundIndex >= TRACK_GEOMETRIES.length - 1;
+      const cupIndices = getCupTrackIndices(state.gpCup);
+      const isFinalRound = state.cupStepIndex >= cupIndices.length - 1;
       this.drawMetallicButton(
         ctx,
         { id: 'res_next', x: CANVAS_WIDTH * 0.5 - 130, y: 612, w: 260, h: 54 },

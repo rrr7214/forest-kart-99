@@ -22,24 +22,25 @@ export const CLASS_SPECS: Record<CcClass, ClassSpec> = {
     baseTopSpeed: 236,
     accel: 295,
     turnRate: 4.45,
-    cpuSpeedScale: 0.72,
+    cpuSpeedScale: 0.7,
   },
   '80cc': {
     baseTopSpeed: 274,
     accel: 345,
-    turnRate: 4.75,
-    cpuSpeedScale: 0.8,
+    turnRate: 4.8,
+    cpuSpeedScale: 0.78,
   },
   '100cc': {
     baseTopSpeed: 310,
     accel: 395,
-    turnRate: 5.05,
-    cpuSpeedScale: 0.88,
+    turnRate: 5.1,
+    cpuSpeedScale: 0.86,
   },
 };
 
 export interface PhysicsCallbacks {
   onWallHit?: (kart: KartState, intensity: number) => void;
+  onTireHit?: (kart: KartState, intensity: number) => void;
   onKartHit?: (a: KartState, b: KartState, intensity: number) => void;
   onLapComplete?: (kart: KartState, lapTimeMs: number) => void;
   onMoundBounce?: (kart: KartState) => void;
@@ -48,8 +49,9 @@ export interface PhysicsCallbacks {
 }
 
 export interface KartControlInput {
-  throttle: number; // -1..1
+  throttle: number; // -1..1 (1 = gas, -1 = brake/reverse key)
   steer: number; // -1..1
+  brake?: boolean; // Dedicated hard brake button (stops to 0 without accidental reverse, overrides gas)
   drift?: boolean;
 }
 
@@ -113,7 +115,6 @@ export function stepKartPhysics(
     Math.abs(input.steer) < 0.05 || input.steer * kart.steerInput < 0;
   const steerLerpRate = isCounterOrRelease ? 22 : 12.5;
   kart.steerInput += (input.steer - kart.steerInput) * Math.min(1, dt * steerLerpRate);
-  kart.throttleAmount += (input.throttle - kart.throttleAmount) * Math.min(1, dt * 12);
 
   const prevX = kart.x;
   const prevY = kart.y;
@@ -126,8 +127,24 @@ export function stepKartPhysics(
   let vForward = kart.vx * fx + kart.vy * fy;
   let vLateral = kart.vx * rx + kart.vy * ry;
 
+  // Determine active Braking state (Dedicated Brake button OR Down/Reverse while moving forward)
+  const dedicatedBrake = Boolean(input.brake);
+  const reverseOrBrakeKey = input.throttle < -0.05;
+  const activelyBrakingForward =
+    (dedicatedBrake && vForward > 2) || (reverseOrBrakeKey && vForward > 6);
+
+  kart.isBraking = dedicatedBrake || activelyBrakingForward;
+  kart.brakeIntensity = activelyBrakingForward
+    ? Math.min(1, vForward / 150)
+    : dedicatedBrake
+      ? 0.35
+      : 0;
+
+  const visualThrottle = kart.isBraking ? -1 : input.throttle;
+  kart.throttleAmount += (visualThrottle - kart.throttleAmount) * Math.min(1, dt * 14);
+
   // Drift hop initiation & release
-  const wantsDrift = Boolean(input.drift);
+  const wantsDrift = Boolean(input.drift) && !dedicatedBrake;
   if (wantsDrift && !kart.isDrifting && vForward > 95 && Math.abs(input.steer) > 0.18) {
     kart.isDrifting = true;
     kart.driftDir = input.steer > 0 ? 1 : -1;
@@ -157,9 +174,10 @@ export function stepKartPhysics(
 
   const speedRatio = Math.min(1, Math.abs(vForward) / 85);
   const steerDir = vForward >= -15 ? 1 : -1;
-  const trailBrakeBonus = input.throttle <= 0 && vForward > 80 ? 1.15 : 1.0;
-
+  // Front-end weight transfer under braking gives +38% crisp nose-in cornering authority!
+  const brakeTurnBonus = activelyBrakingForward && vForward > 40 ? 1.38 : input.throttle <= 0 && vForward > 80 ? 1.16 : 1.0;
   const effectiveTurnRate = spec.turnRate * (kart.isPlayer ? 1.0 : 0.92);
+
   let angularVel = 0;
   if (kart.isDrifting && kart.driftDir !== 0) {
     const mod = input.steer * kart.driftDir;
@@ -169,7 +187,7 @@ export function stepKartPhysics(
     kart.driftCharge += dt * (0.85 + Math.max(0, mod) * 0.45);
   } else {
     angularVel =
-      kart.steerInput * effectiveTurnRate * (0.34 + 0.66 * speedRatio) * trailBrakeBonus * steerDir;
+      kart.steerInput * effectiveTurnRate * (0.34 + 0.66 * speedRatio) * brakeTurnBonus * steerDir;
   }
 
   kart.heading += angularVel * dt;
@@ -182,18 +200,39 @@ export function stepKartPhysics(
   const nrx = -nfy;
   const nry = nfx;
 
-  if (input.throttle > 0) {
-    if (vForward < maxSpeed) {
+  // Longitudinal Acceleration / Dedicated Brake / Stop-Buffer Reverse
+  const brakeDecel = spec.accel * 2.45 * (geom.def.surface === 'ice' ? 0.68 : 1.0);
+
+  if (dedicatedBrake) {
+    // Dedicated brake button: powerful stop to 0 without accidental reverse!
+    kart.brakeStopHoldTimer = 0.22;
+    if (vForward > 0) {
+      vForward = Math.max(0, vForward - brakeDecel * dt);
+    } else if (vForward < 0) {
+      vForward = Math.min(0, vForward + brakeDecel * dt);
+    }
+  } else if (reverseOrBrakeKey) {
+    if (vForward > 5) {
+      // Braking from forward speed: reset stop-hold buffer so tapping Down never reverses!
+      vForward = Math.max(0, vForward - brakeDecel * dt);
+      kart.brakeStopHoldTimer = 0.2;
+    } else if (kart.brakeStopHoldTimer > 0) {
+      vForward = 0;
+      kart.brakeStopHoldTimer = Math.max(0, kart.brakeStopHoldTimer - dt);
+    } else {
+      // Smooth reverse gear
+      vForward -= accel * 0.75 * dt;
+    }
+  } else if (input.throttle > 0) {
+    kart.brakeStopHoldTimer = 0;
+    if (vForward < 0) {
+      vForward = Math.min(maxSpeed, vForward + brakeDecel * dt);
+    } else if (vForward < maxSpeed) {
       const lowEndBoost = vForward < maxSpeed * 0.45 ? 1.2 : 1.0;
       vForward = Math.min(maxSpeed, vForward + accel * lowEndBoost * input.throttle * dt);
     }
-  } else if (input.throttle < 0) {
-    if (vForward > 12) {
-      vForward -= accel * 1.65 * dt;
-    } else {
-      vForward -= accel * 0.72 * dt;
-    }
   } else {
+    kart.brakeStopHoldTimer = 0;
     vForward *= Math.exp(-1.35 * dt);
   }
 
@@ -212,13 +251,16 @@ export function stepKartPhysics(
   const effectiveGrip = Math.min(0.98, geom.def.grip * kart.character.gripMod);
   let lateralDamp =
     geom.def.surface === 'ice'
-      ? 2.5 + effectiveGrip * 2.2
+      ? 2.6 + effectiveGrip * 2.4
       : geom.def.surface === 'dirt'
         ? 4.8 + effectiveGrip * 4.6
         : 6.8 + effectiveGrip * 7.6;
 
   if (kart.isDrifting) {
     lateralDamp *= 0.62;
+  } else if (activelyBrakingForward) {
+    // Braking settles lateral slide slightly faster on asphalt for crisp corner entry
+    lateralDamp *= 1.12;
   }
 
   vLateral *= Math.exp(-lateralDamp * dt);
@@ -226,14 +268,16 @@ export function stepKartPhysics(
   const slipAmount = Math.abs(vLateral);
   kart.skidIntensity = Math.min(1, (slipAmount + (kart.isDrifting ? 35 : 0)) / 85);
 
-  // Automatic corner-exit mini-boost for 4-key players
+  // Automatic corner-exit mini-boost for 4-key & trail-brake players
   if (!kart.isDrifting && kart.isPlayer) {
-    if (slipAmount > 38 && vForward > 130) {
+    if (activelyBrakingForward && Math.abs(kart.steerInput) > 0.45 && vForward > 85) {
+      kart.driftCharge = Math.min(0.85, kart.driftCharge + dt * 1.35);
+    } else if (slipAmount > 38 && vForward > 130) {
       kart.driftCharge = Math.min(0.8, kart.driftCharge + dt * 0.65);
-    } else if (slipAmount < 20) {
-      if (kart.driftCharge >= 0.52 && kart.boostTimer <= 0) {
-        kart.boostTimer = 0.36;
-        kart.boostStrength = 1.14;
+    } else if (slipAmount < 22 && !activelyBrakingForward) {
+      if (kart.driftCharge >= 0.5 && kart.boostTimer <= 0) {
+        kart.boostTimer = 0.38;
+        kart.boostStrength = 1.15;
         callbacks.onBoost?.(kart, 1);
         spawnBoostBurst(particles, kart.x - nfx * 13, kart.y - nfy * 13, nfx, nfy, '#48dbfb');
       }
@@ -255,6 +299,48 @@ export function stepKartPhysics(
 
   kart.x += kart.vx * dt;
   kart.y += kart.vy * dt;
+
+  // Hard Braking tire smoke & twin black lockup marks!
+  if (activelyBrakingForward && vForward > 95) {
+    if (Math.random() < 0.75) {
+      particles.push({
+        x: kart.x - nfx * 8 + (Math.random() - 0.5) * 10,
+        y: kart.y - nfy * 8 + (Math.random() - 0.5) * 10,
+        z: 2,
+        vx: -kart.vx * 0.15 + (Math.random() - 0.5) * 20,
+        vy: -kart.vy * 0.15 + (Math.random() - 0.5) * 20,
+        vz: 16,
+        size: 3.8 + Math.random() * 3.2,
+        alpha: 0.76,
+        life: 0,
+        maxLife: 0.28 + Math.random() * 0.15,
+        color: 'rgba(240, 244, 248, 0.78)',
+        shape: 'circle',
+      });
+    }
+    if (skids.length < 560) {
+      const rearX = kart.x - nfx * 8;
+      const rearY = kart.y - nfy * 8;
+      const prevRearX = prevX - nfx * 8;
+      const prevRearY = prevY - nfy * 8;
+      const brakeSkidCol =
+        geom.def.surface === 'dirt'
+          ? 'rgba(72, 38, 16, 0.36)'
+          : geom.def.surface === 'ice'
+            ? 'rgba(220, 245, 255, 0.42)'
+            : 'rgba(20, 22, 26, 0.34)';
+      for (const side of [-6, 6]) {
+        skids.push({
+          x1: prevRearX + nrx * side,
+          y1: prevRearY + nry * side,
+          x2: rearX + nrx * side,
+          y2: rearY + nry * side,
+          alpha: 0.4,
+          color: brakeSkidCol,
+        });
+      }
+    }
+  }
 
   // Boost flame exhaust particles
   if (kart.boostTimer > 0 && Math.random() < 0.85) {
@@ -299,7 +385,7 @@ export function stepKartPhysics(
     }
   }
 
-  // Tire smoke puffs & skid marks
+  // Tire smoke puffs & skid marks when drifting
   if ((kart.isDrifting || slipAmount > 32 || (geom.def.surface === 'dirt' && kart.speed > 135)) && kart.speed > 70) {
     const smokeColor =
       geom.def.surface === 'dirt'
@@ -325,7 +411,7 @@ export function stepKartPhysics(
       });
     }
 
-    if ((kart.isDrifting || slipAmount > 38) && skids.length < 520) {
+    if ((kart.isDrifting || slipAmount > 38) && skids.length < 560) {
       const rearX = kart.x - nfx * 8;
       const rearY = kart.y - nfy * 8;
       const prevRearX = prevX - nfx * 8;
@@ -459,13 +545,18 @@ export function stepKartPhysics(
       kart.y = obs.y + ny * minDist;
       const vn = kart.vx * nx + kart.vy * ny;
       if (vn < 0) {
-        kart.vx -= 1.35 * vn * nx;
-        kart.vy -= 1.35 * vn * ny;
-        kart.vx *= 0.84;
-        kart.vy *= 0.84;
-        if (Math.abs(vn) > 35) {
+        const bounce = obs.type === 'tireStack' ? 1.55 : 1.35;
+        kart.vx -= bounce * vn * nx;
+        kart.vy -= bounce * vn * ny;
+        kart.vx *= obs.type === 'tireStack' ? 0.88 : 0.84;
+        kart.vy *= obs.type === 'tireStack' ? 0.88 : 0.84;
+        if (Math.abs(vn) > 32) {
           kart.hitFlashTimer = 0.1;
-          callbacks.onWallHit?.(kart, Math.min(1, Math.abs(vn) / 160));
+          if (obs.type === 'tireStack') {
+            callbacks.onTireHit?.(kart, Math.min(1, Math.abs(vn) / 150));
+          } else {
+            callbacks.onWallHit?.(kart, Math.min(1, Math.abs(vn) / 160));
+          }
           spawnSparkParticles(particles, obs.x + nx * obs.radius, obs.y + ny * obs.radius, 5);
         }
       }
@@ -528,7 +619,6 @@ export function resolveKartCollisions(
       if (dist < minDist) {
         const nx = dist > 0.001 ? dx / dist : 1;
         const ny = dist > 0.001 ? dy / dist : 0;
-        // Hero weight advantage for player karts so bumping CPUs feels punchy & empowering
         const shareA = a.isPlayer && !b.isPlayer ? 0.34 : !a.isPlayer && b.isPlayer ? 0.66 : 0.5;
         const shareB = 1 - shareA;
         const overlap = minDist - dist;
@@ -542,11 +632,29 @@ export function resolveKartCollisions(
         const velAlongNormal = rvx * nx + rvy * ny;
         if (velAlongNormal < 0) {
           const closingSpeed = -velAlongNormal;
-          const totalImpulse = Math.max(48, (1 + 0.8) * closingSpeed);
+          const totalImpulse = Math.max(46, 1.65 * closingSpeed);
           a.vx -= totalImpulse * shareA * nx;
           a.vy -= totalImpulse * shareA * ny;
           b.vx += totalImpulse * shareB * nx;
           b.vy += totalImpulse * shareB * ny;
+
+          // Arcade bumper deflection: if a player bumps a CPU from behind, nudge CPU slightly off-line instead of straight ahead
+          if (a.isPlayer !== b.isPlayer) {
+            const player = a.isPlayer ? a : b;
+            const cpu = a.isPlayer ? b : a;
+            const toCpuX = cpu.x - player.x;
+            const toCpuY = cpu.y - player.y;
+            const pSpeed = Math.hypot(player.vx, player.vy) || 1;
+            const pfx = player.vx / pSpeed;
+            const pfy = player.vy / pSpeed;
+            if (toCpuX * pfx + toCpuY * pfy > 0) {
+              const cross = pfx * toCpuY - pfy * toCpuX;
+              const sideSign = cross >= 0 ? 1 : -1;
+              const latImpulse = Math.min(65, totalImpulse * 0.42);
+              cpu.vx += -pfy * sideSign * latImpulse;
+              cpu.vy += pfx * sideSign * latImpulse;
+            }
+          }
 
           if (closingSpeed > 12) {
             a.hitFlashTimer = 0.1;
@@ -570,7 +678,6 @@ export function computeKartProgressScore(kart: KartState, geom: TrackGeometry): 
     return 1_000_000_000 - kart.finishTimeMs;
   }
   const numWp = geom.waypoints.length;
-  // Continuous score across lap boundaries: 1 waypoint = 1000 pts, 1 lap = numWp * 1000 pts
   const wpCompleted = kart.nextWaypoint === 0 ? numWp - 1 : kart.nextWaypoint - 1;
   const target = geom.waypoints[kart.nextWaypoint];
   const distToNext = Math.min(999, Math.hypot(kart.x - target.x, kart.y - target.y));

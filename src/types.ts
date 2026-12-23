@@ -1,5 +1,7 @@
 export type GameMode = 'grandprix' | 'versus_cpu' | 'versus_2p' | 'timeattack';
 
+export type GpCup = 'forest_cup' | 'starlight_cup' | 'all_cup';
+
 export type ScreenState =
   | 'title'
   | 'entry'
@@ -20,7 +22,13 @@ export type TrackTheme =
   | 'seaside'
   | 'autumn'
   | 'toyblock'
-  | 'snow';
+  | 'snow'
+  | 'beach'
+  | 'night'
+  | 'sakura'
+  | 'volcano'
+  | 'candy'
+  | 'rainbow';
 
 export type ControlScheme = 'keyboard' | 'mouse';
 
@@ -35,6 +43,9 @@ export type ObstacleType =
   | 'tree'
   | 'autumnTree'
   | 'snowPine'
+  | 'palmTree'
+  | 'sakuraTree'
+  | 'lavaRock'
   | 'dirtMound'
   | 'guardBar';
 
@@ -46,11 +57,11 @@ export interface TrackObstacle {
   color?: string;
   angle?: number;
   length?: number;
-  visualOnly?: boolean; // True for dense forest / corner props safely outside road
+  visualOnly?: boolean;
 }
 
 export interface BannerWallSegment {
-  startRatio: number; // 0..1 along track samples
+  startRatio: number;
   endRatio: number;
   side: 'outer' | 'inner';
 }
@@ -72,14 +83,14 @@ export interface TrackDefinition {
 
 export interface TrackGeometry {
   def: TrackDefinition;
-  samples: Vec2[]; // Dense closed loop of centerline points (world ground coords)
-  tangents: Vec2[]; // Unit tangent at each sample
-  normals: Vec2[]; // Unit normal at each sample
+  samples: Vec2[];
+  tangents: Vec2[];
+  normals: Vec2[];
   leftEdge: Vec2[];
   rightEdge: Vec2[];
   cumulativeLengths: number[];
   totalLength: number;
-  waypoints: Vec2[]; // Checkpoints for lap & rank calculation
+  waypoints: Vec2[];
 }
 
 export interface CharacterDef {
@@ -101,25 +112,28 @@ export interface KartState {
   name: string;
   character: CharacterDef;
   isPlayer: boolean;
-  playerIndex: 0 | 1 | -1; // 0 = 1P, 1 = 2P, -1 = CPU
-  x: number; // World ground X (0..760)
-  y: number; // World ground Y (0..960, screenY = y * 0.75 - zOffset)
+  playerIndex: 0 | 1 | -1;
+  x: number;
+  y: number;
   vx: number;
   vy: number;
-  heading: number; // Radians in world ground plane
-  steerInput: number; // -1..1 smoothed steering
+  heading: number;
+  steerInput: number;
   speed: number;
-  zOffset: number; // Vertical height above ground
+  zOffset: number;
   vz: number;
   wheelSpin: number;
   bodyRoll: number;
   throttleAmount: number;
+  isBraking: boolean;
+  brakeIntensity: number;
+  brakeStopHoldTimer: number;
   isDrifting: boolean;
   driftDir: -1 | 0 | 1;
   driftCharge: number;
   boostTimer: number;
   boostStrength: number;
-  lap: number; // 1-based current lap
+  lap: number;
   nextWaypoint: number;
   passedHalfway: boolean;
   finished: boolean;
@@ -127,7 +141,7 @@ export interface KartState {
   currentLapStartMs: number;
   lapTimesMs: number[];
   bestLapMs: number | null;
-  rank: number; // 1..5
+  rank: number;
   rankPopupTimer: number;
   rankPopupValue: number;
   aiLateralOffset: number;
@@ -142,9 +156,9 @@ export interface KartState {
 export type ParticleShape = 'circle' | 'spark' | 'flame' | 'ring';
 
 export interface Particle {
-  x: number; // World X
-  y: number; // World Y
-  z?: number; // Height above ground
+  x: number;
+  y: number;
+  z?: number;
   vx: number;
   vy: number;
   vz?: number;
@@ -203,14 +217,17 @@ export interface InputState {
   down: boolean;
   left: boolean;
   right: boolean;
+  brake: boolean;
   drift: boolean;
   p2Up: boolean;
   p2Down: boolean;
   p2Left: boolean;
   p2Right: boolean;
+  p2Brake: boolean;
   p2Drift: boolean;
   mouseX: number;
   mouseY: number;
   mouseDown: boolean;
   mouseRightDown: boolean;
+  mouseMiddleDown: boolean;
 }
