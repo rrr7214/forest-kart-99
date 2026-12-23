@@ -5,6 +5,7 @@ import {
   KartState,
   LapRecordEntry,
   Particle,
+  RaceSessionPhase,
   ScreenState,
   SkidMark,
   StorageData,
@@ -47,6 +48,9 @@ export interface RenderContextState {
   screen: ScreenState;
   mode: GameMode;
   gpCup: GpCup;
+  sessionPhase: RaceSessionPhase;
+  qualifyingDurationMs: number;
+  qualifyingOrderIds: string[];
   geom: TrackGeometry;
   karts: KartState[];
   particles: Particle[];
@@ -1087,6 +1091,8 @@ export class GameRenderer {
 
     if (state.screen === 'paused') {
       this.renderPauseOverlay(ctx, state);
+    } else if (state.screen === 'qual_results') {
+      this.renderQualifyingResultsOverlay(ctx, state);
     } else if (state.screen === 'results') {
       this.renderResultsOverlay(ctx, state);
     }
@@ -1196,7 +1202,14 @@ export class GameRenderer {
       if (item.kind === 'obs') {
         this.drawObstacle3D(ctx, item.obs);
       } else {
-        drawKart(ctx, item.kart, true);
+        if (state.sessionPhase === 'qualifying' && !item.kart.isPlayer) {
+          ctx.save();
+          ctx.globalAlpha = 0.62;
+          drawKart(ctx, item.kart, true);
+          ctx.restore();
+        } else {
+          drawKart(ctx, item.kart, true);
+        }
       }
     }
 
@@ -1255,6 +1268,10 @@ export class GameRenderer {
       ctx.restore();
     }
 
+    if (state.sessionPhase === 'qualifying') {
+      this.drawQualifyingRaceOverlay(ctx, state);
+    }
+
     if (state.countdownPhase >= 0 && state.countdownPhase <= 5) {
       this.drawStartSignal(ctx, state.countdownPhase);
     }
@@ -1263,6 +1280,48 @@ export class GameRenderer {
       this.drawBanner(ctx, state.bannerText, state.bannerSpeedLines, state.animTime);
     }
 
+    ctx.restore();
+  }
+
+  private drawQualifyingRaceOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: RenderContextState,
+  ): void {
+    const remMs = Math.max(0, state.qualifyingDurationMs - state.raceElapsedMs);
+    const remSec = remMs / 1000;
+    const leader = [...state.karts].sort((a, b) => a.rank - b.rank)[0];
+
+    const bx = RACE_WIDTH - 268;
+    const by = 10;
+    const bw = 256;
+    const bh = 52;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(8, 14, 24, 0.84)';
+    drawRoundRect(ctx, bx, by, bw, bh, 8);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = remSec <= 5 ? '#ff3838' : '#00e5ff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#00e5ff';
+    ctx.font = '900 13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('予選アタック残り', bx + 12, by + 20);
+
+    ctx.fillStyle = remSec <= 5 ? '#ff4d4d' : remSec <= 10 ? '#fff200' : '#18ff6d';
+    ctx.font = '900 20px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${remSec.toFixed(1)}s`, bx + bw - 12, by + 22);
+
+    ctx.fillStyle = '#ffd32a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    const poleStr =
+      leader && leader.bestLapMs !== null
+        ? `暫定トップ: ${leader.name} (${formatTimeMs(leader.bestLapMs)})`
+        : 'ライン通過でタイム計測スタート！';
+    ctx.fillText(poleStr, bx + 12, by + 42);
     ctx.restore();
   }
 
@@ -1417,17 +1476,33 @@ export class GameRenderer {
     ctx.strokeRect(mx, my, mw, mh);
 
     const playerName = p1 ? p1.name : 'PLAYER 1';
+    const isQual = state.sessionPhase === 'qualifying';
     const totalLaps = state.geom.def.laps;
-    const currentLap = p1 ? Math.min(totalLaps, p1.lap) : 1;
+    const currentLap = p1 ? Math.min(totalLaps, Math.max(1, p1.lap)) : 1;
     const remaining = Math.max(1, totalLaps - currentLap + 1);
-    const currentLapMs = p1 ? Math.max(0, state.raceElapsedMs - p1.currentLapStartMs) : 0;
+    const currentLapMs =
+      p1 && (!isQual || p1.lap >= 1)
+        ? Math.max(0, state.raceElapsedMs - p1.currentLapStartMs)
+        : 0;
 
     ctx.fillStyle = '#ffee33';
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(playerName, mx + mw * 0.5, my + 28);
 
-    if (remaining === 1) {
+    if (isQual) {
+      const remSec = Math.max(0, (state.qualifyingDurationMs - state.raceElapsedMs) / 1000);
+      const secWhole = String(Math.floor(remSec)).padStart(2, '0');
+      const timerCol = remSec <= 5 ? '#ff3838' : remSec <= 10 ? '#fff200' : '#00e5ff';
+      ctx.fillStyle = '#00e5ff';
+      ctx.font = '900 15px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('予選', mx + 16, my + 63);
+      drawSevenSegmentText(ctx, secWhole, mx + 60, my + 42, 16, 26, timerCol);
+      ctx.fillStyle = timerCol;
+      ctx.font = '900 16px sans-serif';
+      ctx.fillText('sec', mx + 106, my + 64);
+    } else if (remaining === 1) {
       ctx.fillStyle = '#ff4d4d';
       ctx.font = 'italic 900 23px sans-serif';
       ctx.fillText('Final Lap', mx + mw * 0.5, my + 62);
@@ -1443,7 +1518,7 @@ export class GameRenderer {
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 17px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('Lap Time', mx + 12, my + 95);
+    ctx.fillText(isQual && p1 && p1.lap === 0 ? 'Out Lap (計測前)' : 'Lap Time', mx + 12, my + 95);
 
     drawSevenSegmentText(ctx, formatTimeMs(currentLapMs), mx + 12, my + 104, 15, 25, '#18ff6d');
 
@@ -1499,7 +1574,7 @@ export class GameRenderer {
       ctx.fillRect(startBarX, my + 200, (mw - 24) * chargeRatio, 7);
     }
 
-    // 3. Bottom: Best 8
+    // 3. Bottom: Best 8 (or Live Qualifying Grid Standings!)
     const bx = x0 + 14;
     const by = 394;
     const bw = HUD_WIDTH - 28;
@@ -1510,34 +1585,76 @@ export class GameRenderer {
     ctx.lineWidth = 2.5;
     ctx.strokeRect(bx, by, bw, bh);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 18px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('Best 8', bx + 12, by + 23);
-    if (p1) {
-      ctx.fillStyle = '#ffee33';
-      ctx.font = '900 15px sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${p1.rank}位`, bx + bw - 10, by + 22);
-    }
+    if (isQual) {
+      ctx.fillStyle = '#00e5ff';
+      ctx.font = '900 16px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('予選グリッド順', bx + 10, by + 23);
+      if (p1) {
+        ctx.fillStyle = '#ffee33';
+        ctx.font = '900 15px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${p1.rank}位`, bx + bw - 10, by + 22);
+      }
 
-    for (let i = 0; i < 8; i++) {
-      const ry = by + 33 + i * 28;
-      const entry = state.best8[i];
-      if (entry) {
-        const col = entry.isNewRecord ? '#fff200' : '#18ff6d';
-        drawSevenSegmentText(ctx, formatTimeMs(entry.timeMs), bx + 12, ry, 14.2, 21, col);
-      } else {
-        drawSevenSegmentText(
-          ctx,
-          '00:00:00',
-          bx + 12,
-          ry,
-          14.2,
-          21,
-          'rgba(24, 255, 109, 0.12)',
-          'rgba(24, 255, 109, 0.08)',
-        );
+      const qualSorted = [...state.karts].sort((a, b) => a.rank - b.rank);
+      qualSorted.forEach((k, idx) => {
+        const ry = by + 36 + idx * 44;
+        ctx.fillStyle = k.isPlayer ? 'rgba(255, 242, 0, 0.16)' : 'rgba(255, 255, 255, 0.04)';
+        drawRoundRect(ctx, bx + 6, ry, bw - 12, 38, 5);
+        ctx.fill();
+
+        ctx.fillStyle = idx === 0 ? '#ffd32a' : k.isPlayer ? '#fff200' : '#d2dae2';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${idx + 1}位 ${k.name.slice(0, 7)}`, bx + 12, ry + 14);
+
+        if (k.bestLapMs !== null) {
+          drawSevenSegmentText(
+            ctx,
+            formatTimeMs(k.bestLapMs),
+            bx + 14,
+            ry + 19,
+            11.5,
+            15,
+            k.isPlayer ? '#fff200' : '#18ff6d',
+          );
+        } else {
+          ctx.fillStyle = '#636e72';
+          ctx.font = 'bold 12px monospace';
+          ctx.fillText('計測中...', bx + 14, ry + 32);
+        }
+      });
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 18px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('Best 8', bx + 12, by + 23);
+      if (p1) {
+        ctx.fillStyle = '#ffee33';
+        ctx.font = '900 15px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${p1.rank}位`, bx + bw - 10, by + 22);
+      }
+
+      for (let i = 0; i < 8; i++) {
+        const ry = by + 33 + i * 28;
+        const entry = state.best8[i];
+        if (entry) {
+          const col = entry.isNewRecord ? '#fff200' : '#18ff6d';
+          drawSevenSegmentText(ctx, formatTimeMs(entry.timeMs), bx + 12, ry, 14.2, 21, col);
+        } else {
+          drawSevenSegmentText(
+            ctx,
+            '00:00:00',
+            bx + 12,
+            ry,
+            14.2,
+            21,
+            'rgba(24, 255, 109, 0.12)',
+            'rgba(24, 255, 109, 0.08)',
+          );
+        }
       }
     }
 
@@ -1970,9 +2087,9 @@ export class GameRenderer {
       ctx.fillText(char.species, cx, cy + 68);
     });
 
-    // Right Middle: Class & Cup / Track Options
+    // Right Middle: Class, Cup/Track, Laps & Qualifying Options
     ctx.fillStyle = 'rgba(11, 16, 24, 0.82)';
-    drawRoundRect(ctx, 360, 326, 544, 212, 10);
+    drawRoundRect(ctx, 360, 326, 544, 216, 10);
     ctx.fill();
     ctx.strokeStyle = '#74b9ff';
     ctx.lineWidth = 2;
@@ -1980,7 +2097,7 @@ export class GameRenderer {
 
     ctx.fillStyle = '#ffd32a';
     ctx.font = 'bold 16px sans-serif';
-    ctx.fillText('クラス＆コース設定', 632, 352);
+    ctx.fillText('クラス・周回数・予選モード設定', 632, 349);
 
     const classes: { id: CcClass; label: string; desc: string }[] = [
       { id: '50cc', label: '50cc Class', desc: '遅め・初心者向け' },
@@ -1992,7 +2109,7 @@ export class GameRenderer {
       const isSel = selectedPlayer.ccClass === c.id;
       this.drawMetallicButton(
         ctx,
-        { id: `class_${c.id}`, x: bx, y: 372, w: 156, h: 46 },
+        { id: `class_${c.id}`, x: bx, y: 364, w: 156, h: 42 },
         c.label,
         state.hoverButtonId,
         state.focusedButtonId,
@@ -2000,15 +2117,15 @@ export class GameRenderer {
         isSel,
       );
       ctx.fillStyle = '#d2dae2';
-      ctx.font = '11px sans-serif';
+      ctx.font = '10.5px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(c.desc, bx + 78, 434);
+      ctx.fillText(c.desc, bx + 78, 419);
     });
 
     if (state.mode === 'versus_cpu' || state.mode === 'versus_2p') {
       this.drawMetallicButton(
         ctx,
-        { id: 'toggle_vs_type', x: 384, y: 466, w: 196, h: 42 },
+        { id: 'toggle_vs_type', x: 384, y: 436, w: 196, h: 38 },
         state.mode === 'versus_2p' ? '形式: ローカル2P' : '形式: 1P vs CPU',
         state.hoverButtonId,
         state.focusedButtonId,
@@ -2017,7 +2134,7 @@ export class GameRenderer {
       const tDef = TRACK_GEOMETRIES[state.selectedTrackIdx].def;
       this.drawMetallicButton(
         ctx,
-        { id: 'prev_track', x: 590, y: 466, w: 40, h: 42 },
+        { id: 'prev_track', x: 590, y: 436, w: 40, h: 38 },
         '◀',
         state.hoverButtonId,
         state.focusedButtonId,
@@ -2025,17 +2142,43 @@ export class GameRenderer {
       );
       this.drawMetallicButton(
         ctx,
-        { id: 'cycle_track', x: 636, y: 466, w: 246, h: 42 },
+        { id: 'cycle_track', x: 636, y: 436, w: 246, h: 38 },
         `R${tDef.roundNumber}: ${tDef.name} ▶`,
         state.hoverButtonId,
         state.focusedButtonId,
         13.5,
       );
+
+      this.drawMetallicButton(
+        ctx,
+        { id: 'prev_gp_laps', x: 384, y: 486, w: 38, h: 38 },
+        '◀',
+        state.hoverButtonId,
+        state.focusedButtonId,
+        13,
+      );
+      this.drawMetallicButton(
+        ctx,
+        { id: 'toggle_gp_laps', x: 428, y: 486, w: 184, h: 38 },
+        `周回数: ${state.storage.gpLaps}周 ▶`,
+        state.hoverButtonId,
+        state.focusedButtonId,
+        14,
+      );
+      this.drawMetallicButton(
+        ctx,
+        { id: 'toggle_qualifying', x: 624, y: 486, w: 258, h: 38 },
+        state.storage.qualifyingEnabled ? '予選モード: ON (最速順グリッド)' : '予選モード: OFF',
+        state.hoverButtonId,
+        state.focusedButtonId,
+        13.5,
+        state.storage.qualifyingEnabled,
+      );
     } else if (state.mode === 'timeattack') {
       const tDef = TRACK_GEOMETRIES[state.selectedTrackIdx].def;
       this.drawMetallicButton(
         ctx,
-        { id: 'prev_track', x: 384, y: 466, w: 42, h: 42 },
+        { id: 'prev_track', x: 384, y: 458, w: 42, h: 44 },
         '◀',
         state.hoverButtonId,
         state.focusedButtonId,
@@ -2043,7 +2186,7 @@ export class GameRenderer {
       );
       this.drawMetallicButton(
         ctx,
-        { id: 'cycle_track', x: 432, y: 466, w: 268, h: 42 },
+        { id: 'cycle_track', x: 432, y: 458, w: 268, h: 44 },
         `R${tDef.roundNumber}: ${tDef.name} ▶`,
         state.hoverButtonId,
         state.focusedButtonId,
@@ -2051,7 +2194,7 @@ export class GameRenderer {
       );
       this.drawMetallicButton(
         ctx,
-        { id: 'toggle_ta_laps', x: 712, y: 466, w: 170, h: 42 },
+        { id: 'toggle_ta_laps', x: 712, y: 458, w: 170, h: 44 },
         `周回数: ${state.storage.timeAttackLaps}周`,
         state.hoverButtonId,
         state.focusedButtonId,
@@ -2066,11 +2209,37 @@ export class GameRenderer {
             : 'カップ選択: オールツアーGP (全12ラウンド制覇！)';
       this.drawMetallicButton(
         ctx,
-        { id: 'toggle_gp_cup', x: 384, y: 466, w: 498, h: 44 },
+        { id: 'toggle_gp_cup', x: 384, y: 436, w: 498, h: 38 },
         cupLabel,
         state.hoverButtonId,
         state.focusedButtonId,
-        15,
+        14.5,
+      );
+
+      this.drawMetallicButton(
+        ctx,
+        { id: 'prev_gp_laps', x: 384, y: 486, w: 38, h: 38 },
+        '◀',
+        state.hoverButtonId,
+        state.focusedButtonId,
+        13,
+      );
+      this.drawMetallicButton(
+        ctx,
+        { id: 'toggle_gp_laps', x: 428, y: 486, w: 184, h: 38 },
+        `周回数: ${state.storage.gpLaps}周 ▶`,
+        state.hoverButtonId,
+        state.focusedButtonId,
+        14,
+      );
+      this.drawMetallicButton(
+        ctx,
+        { id: 'toggle_qualifying', x: 624, y: 486, w: 258, h: 38 },
+        state.storage.qualifyingEnabled ? '予選モード: ON (最速順グリッド)' : '予選モード: OFF',
+        state.hoverButtonId,
+        state.focusedButtonId,
+        13.5,
+        state.storage.qualifyingEnabled,
       );
     }
 
@@ -2163,30 +2332,46 @@ export class GameRenderer {
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
     const def = state.geom.def;
+    const isQual = state.sessionPhase === 'qualifying';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd32a';
-    ctx.font = '900 46px sans-serif';
-    ctx.fillText(`ROUND ${def.roundNumber}`, CANVAS_WIDTH * 0.5, 96);
+    ctx.font = '900 44px sans-serif';
+    ctx.fillText(`ROUND ${def.roundNumber}`, CANVAS_WIDTH * 0.5, 80);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 30px sans-serif';
-    ctx.fillText(def.name, CANVAS_WIDTH * 0.5, 148);
+    ctx.font = 'bold 28px sans-serif';
+    ctx.fillText(def.name, CANVAS_WIDTH * 0.5, 126);
+
+    if (isQual) {
+      ctx.fillStyle = '#00e5ff';
+      ctx.font = '900 20px sans-serif';
+      ctx.fillText('【 予選タイムアタック / QUALIFYING 】', CANVAS_WIDTH * 0.5, 162);
+    } else if (state.mode !== 'timeattack') {
+      const p1GridIdx = state.qualifyingOrderIds.indexOf('p1');
+      const gridNote =
+        p1GridIdx >= 0
+          ? `【 決勝レース (${def.laps}周) — 予選 ${p1GridIdx + 1}番グリッド発進！ 】`
+          : `【 決勝レース (${def.laps}周) 】`;
+      ctx.fillStyle = p1GridIdx === 0 ? '#ffd32a' : '#7bed9f';
+      ctx.font = '900 19px sans-serif';
+      ctx.fillText(gridNote, CANVAS_WIDTH * 0.5, 162);
+    }
 
     const mapX = CANVAS_WIDTH * 0.5 - 175;
-    const mapY = 188;
+    const mapY = 184;
     const mapW = 350;
-    const mapH = 296;
+    const mapH = 292;
     ctx.fillStyle = '#111924';
     drawRoundRect(ctx, mapX, mapY, mapW, mapH, 12);
     ctx.fill();
-    ctx.strokeStyle = '#74b9ff';
+    ctx.strokeStyle = isQual ? '#00e5ff' : '#74b9ff';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
     ctx.save();
     ctx.translate(mapX + 24, mapY + 18);
-    ctx.scale(302 / WORLD_WIDTH, 260 / WORLD_HEIGHT);
-    this.strokeClosedLoop(ctx, state.geom.samples, def.trackWidth + 16, '#74b9ff');
+    ctx.scale(302 / WORLD_WIDTH, 256 / WORLD_HEIGHT);
+    this.strokeClosedLoop(ctx, state.geom.samples, def.trackWidth + 16, isQual ? '#00e5ff' : '#74b9ff');
     this.strokeClosedLoop(ctx, state.geom.samples, def.trackWidth - 14, '#2d3436');
     const p0 = state.geom.samples[0];
     ctx.fillStyle = '#ffd32a';
@@ -2201,18 +2386,19 @@ export class GameRenderer {
     ctx.fillText(
       `Best Time: ${best ? formatTimeMs(best.timeMs) : '--:--:--'}`,
       CANVAS_WIDTH * 0.5,
-      532,
+      524,
     );
 
-    ctx.fillStyle = '#ff9f43';
-    ctx.font = 'bold 24px sans-serif';
-    const condText =
-      state.mode === 'grandprix'
-        ? `クリア条件: ${def.clearRank}位以内`
+    ctx.fillStyle = isQual ? '#00e5ff' : '#ff9f43';
+    ctx.font = 'bold 23px sans-serif';
+    const condText = isQual
+      ? `制限時間 ${Math.round(state.qualifyingDurationMs / 1000)}秒 — 最速ラップで決勝スタート順を決定！`
+      : state.mode === 'grandprix'
+        ? `クリア条件: ${def.clearRank}位以内 (${def.laps}周)`
         : state.mode === 'timeattack'
           ? `タイムアタック (${def.laps}周)`
-          : '1位を目指せ！';
-    ctx.fillText(condText, CANVAS_WIDTH * 0.5, 580);
+          : `1位を目指せ！ (${def.laps}周)`;
+    ctx.fillText(condText, CANVAS_WIDTH * 0.5, 574);
 
     ctx.fillStyle = '#808e9b';
     ctx.font = '14px sans-serif';
@@ -2223,35 +2409,160 @@ export class GameRenderer {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
+    const isQual = state.sessionPhase === 'qualifying';
     ctx.fillStyle = '#ffd32a';
     ctx.font = '900 44px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('PAUSED', CANVAS_WIDTH * 0.5, 220);
+    ctx.fillText(isQual ? 'PAUSED (予選)' : 'PAUSED', CANVAS_WIDTH * 0.5, 200);
 
+    const startY = isQual ? 256 : 290;
     this.drawMetallicButton(
       ctx,
-      { id: 'pause_resume', x: CANVAS_WIDTH * 0.5 - 140, y: 290, w: 280, h: 52 },
+      { id: 'pause_resume', x: CANVAS_WIDTH * 0.5 - 150, y: startY, w: 300, h: 50 },
       'レースに戻る (Esc / P)',
       state.hoverButtonId,
       state.focusedButtonId,
       18,
       true,
     );
+    if (isQual) {
+      this.drawMetallicButton(
+        ctx,
+        { id: 'pause_finish_qual', x: CANVAS_WIDTH * 0.5 - 150, y: startY + 64, w: 300, h: 50 },
+        '予選を切り上げて決勝へ',
+        state.hoverButtonId,
+        state.focusedButtonId,
+        17,
+      );
+    }
     this.drawMetallicButton(
       ctx,
-      { id: 'pause_retry', x: CANVAS_WIDTH * 0.5 - 140, y: 360, w: 280, h: 52 },
-      'リトライ',
+      {
+        id: 'pause_retry',
+        x: CANVAS_WIDTH * 0.5 - 150,
+        y: startY + (isQual ? 128 : 68),
+        w: 300,
+        h: 50,
+      },
+      isQual ? '予選をやり直す' : 'リトライ',
       state.hoverButtonId,
       state.focusedButtonId,
       18,
     );
     this.drawMetallicButton(
       ctx,
-      { id: 'pause_title', x: CANVAS_WIDTH * 0.5 - 140, y: 430, w: 280, h: 52 },
+      {
+        id: 'pause_title',
+        x: CANVAS_WIDTH * 0.5 - 150,
+        y: startY + (isQual ? 192 : 136),
+        w: 300,
+        h: 50,
+      },
       'タイトルへ戻る',
       state.hoverButtonId,
       state.focusedButtonId,
       18,
+    );
+  }
+
+  private renderQualifyingResultsOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: RenderContextState,
+  ): void {
+    ctx.fillStyle = 'rgba(6, 12, 24, 0.88)';
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#00e5ff';
+    ctx.font = '900 34px sans-serif';
+    ctx.fillText('QUALIFYING RESULTS — 予選結果', CANVAS_WIDTH * 0.5, 50);
+
+    ctx.fillStyle = '#ffd32a';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText(
+      `最速ラップ順で決勝レース (${state.geom.def.laps}周) のスタートグリッドが決定しました！`,
+      CANVAS_WIDTH * 0.5,
+      82,
+    );
+
+    const sorted = [...state.karts].sort((a, b) => a.rank - b.rank);
+    sorted.forEach((k, idx) => {
+      const isLeft = idx < 3;
+      const cardX = isLeft ? 70 : 495;
+      const cardY = isLeft ? 108 + idx * 142 : 108 + (idx - 3) * 142;
+      const cardW = 395;
+      const cardH = 122;
+
+      const grad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.5, '#e6f0f8');
+      grad.addColorStop(1, '#c4d4e4');
+      ctx.fillStyle = grad;
+      drawRoundRect(ctx, cardX, cardY, cardW, cardH, 10);
+      ctx.fill();
+      ctx.lineWidth = k.isPlayer ? 4 : 2;
+      ctx.strokeStyle = k.isPlayer ? '#ffd32a' : '#57606f';
+      ctx.stroke();
+
+      ctx.fillStyle =
+        idx === 0 ? '#ffd32a' : idx === 1 ? '#a4b0be' : idx === 2 ? '#cd6133' : '#2f3542';
+      ctx.beginPath();
+      ctx.arc(cardX + 42, cardY + 61, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = idx < 3 ? '#1e272e' : '#ffffff';
+      ctx.font = '900 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${idx + 1}番`, cardX + 42, cardY + 63);
+
+      drawAnimalFace(ctx, k.character, cardX + 106, cardY + 61, 27, 0, {
+        boosting: idx === 0,
+      });
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1e272e';
+      ctx.font = '900 19px sans-serif';
+      ctx.fillText(k.name + (k.isPlayer ? ' ★' : ''), cardX + 150, cardY + 42);
+
+      const bestLapStr = k.bestLapMs !== null ? formatTimeMs(k.bestLapMs) : 'NO TIME (未計測)';
+      ctx.fillStyle = '#2f3542';
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText(`Best Lap: ${bestLapStr}`, cardX + 150, cardY + 74);
+
+      if (idx === 0) {
+        ctx.fillStyle = '#d35400';
+        ctx.font = '900 14px sans-serif';
+        ctx.fillText('★ POLE POSITION! (最前列スタート)', cardX + 150, cardY + 102);
+      } else {
+        ctx.fillStyle = '#576574';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText(`決勝 ${idx + 1}番グリッドから発進`, cardX + 150, cardY + 102);
+      }
+    });
+
+    this.drawMetallicButton(
+      ctx,
+      { id: 'qual_to_final', x: CANVAS_WIDTH * 0.5 - 290, y: 604, w: 260, h: 54 },
+      '決勝レースへ進む！',
+      state.hoverButtonId,
+      state.focusedButtonId,
+      19,
+      true,
+    );
+    this.drawMetallicButton(
+      ctx,
+      { id: 'qual_retry', x: CANVAS_WIDTH * 0.5 - 10, y: 604, w: 165, h: 54 },
+      '予選やり直し',
+      state.hoverButtonId,
+      state.focusedButtonId,
+      16,
+    );
+    this.drawMetallicButton(
+      ctx,
+      { id: 'res_title', x: CANVAS_WIDTH * 0.5 + 170, y: 604, w: 150, h: 54 },
+      'タイトルへ',
+      state.hoverButtonId,
+      state.focusedButtonId,
+      16,
     );
   }
 

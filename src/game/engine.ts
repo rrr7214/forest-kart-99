@@ -6,6 +6,7 @@ import {
   KartState,
   LapRecordEntry,
   Particle,
+  RaceSessionPhase,
   ScreenState,
   SkidMark,
   StorageData,
@@ -15,15 +16,18 @@ import { computeCpuInput } from './ai';
 import { SoundEngine } from './audio';
 import { CHARACTERS, getCharacterById } from './characters';
 import {
+  CLASS_SPECS,
   KartControlInput,
   resolveKartCollisions,
   spawnBoostBurst,
   stepKartPhysics,
+  updateQualifyingRanks,
   updateRaceRanks,
 } from './physics';
 import { GameRenderer, RenderContextState, UiButton } from './renderer';
 import {
   createPlayerSlot,
+  cycleLapOption,
   getSelectedPlayer,
   loadStorage,
   recordLapBest,
@@ -48,6 +52,8 @@ function normalizeAngle(a: number): number {
 }
 
 export class GameEngine {
+  public static readonly QUALIFYING_DURATION_MS = 35_000;
+
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private renderer = new GameRenderer();
@@ -58,6 +64,8 @@ export class GameEngine {
   private screen: ScreenState = 'title';
   private mode: GameMode = 'grandprix';
   private gpCup: GpCup = 'forest_cup';
+  private sessionPhase: RaceSessionPhase = 'final';
+  private qualifyingOrderIds: string[] = [];
   private cupStepIndex = 0;
   private selectedTrackIdx = 0;
   private p2CharacterId = 'yellow_fox';
@@ -166,6 +174,7 @@ export class GameEngine {
       this.screen === 'entry' ||
       this.screen === 'records' ||
       this.screen === 'paused' ||
+      this.screen === 'qual_results' ||
       this.screen === 'results' ||
       this.screen === 'podium'
     );
@@ -188,6 +197,8 @@ export class GameEngine {
       this.focusedButtonId = 'records_back';
     } else if (next === 'paused') {
       this.focusedButtonId = 'pause_resume';
+    } else if (next === 'qual_results') {
+      this.focusedButtonId = 'qual_to_final';
     } else if (next === 'results') {
       this.focusedButtonId = null;
     } else if (next === 'podium') {
@@ -208,6 +219,7 @@ export class GameEngine {
       'mode_gp',
       'entry_start',
       'pause_resume',
+      'qual_to_final',
       'res_next',
       'res_retry',
       'podium_title',
@@ -311,7 +323,7 @@ export class GameEngine {
       this.activateButtonById('pause_resume', false);
     } else if (this.screen === 'podium') {
       this.activateButtonById('podium_title', false);
-    } else if (this.screen === 'results') {
+    } else if (this.screen === 'results' || this.screen === 'qual_results') {
       if (this.renderer.buttons.some((b) => b.id === 'res_title')) {
         this.activateButtonById('res_title', false);
       }
@@ -325,10 +337,12 @@ export class GameEngine {
       idx = cupIndices[this.cupStepIndex] ?? cupIndices[0];
     }
     const baseGeom = TRACK_GEOMETRIES[idx] ?? TRACK_GEOMETRIES[0];
-    if (this.mode === 'timeattack' && baseGeom.def.laps !== this.storage.timeAttackLaps) {
+    const targetLaps =
+      this.mode === 'timeattack' ? this.storage.timeAttackLaps : this.storage.gpLaps;
+    if (baseGeom.def.laps !== targetLaps) {
       return {
         ...baseGeom,
-        def: { ...baseGeom.def, laps: this.storage.timeAttackLaps },
+        def: { ...baseGeom.def, laps: targetLaps },
       };
     }
     return baseGeom;
@@ -636,6 +650,15 @@ export class GameEngine {
       this.togglePause();
     } else if (id === 'pause_resume') {
       this.setScreen('racing');
+    } else if (id === 'pause_finish_qual') {
+      this.finalizeQualifyingSession(true);
+    } else if (id === 'qual_to_final') {
+      this.sessionPhase = 'final';
+      this.beginPreRound();
+    } else if (id === 'qual_retry') {
+      this.sessionPhase = 'qualifying';
+      this.qualifyingOrderIds = [];
+      this.beginPreRound();
     } else if (id === 'pause_retry' || id === 'res_retry') {
       this.beginPreRound();
     } else if (
@@ -652,7 +675,7 @@ export class GameEngine {
     } else if (id === 'entry_start') {
       if (this.isTypingName) this.commitNameEdit();
       this.cupStepIndex = 0;
-      this.beginPreRound();
+      this.beginRoundFromStart();
     } else if (id.startsWith('slot_')) {
       if (id === 'slot_new') {
         const cur = getSelectedPlayer(this.storage);
@@ -701,14 +724,23 @@ export class GameEngine {
         (this.selectedTrackIdx - 1 + TRACK_GEOMETRIES.length) % TRACK_GEOMETRIES.length;
     } else if (id === 'cycle_track') {
       this.selectedTrackIdx = (this.selectedTrackIdx + 1) % TRACK_GEOMETRIES.length;
+    } else if (id === 'toggle_gp_laps') {
+      this.storage.gpLaps = cycleLapOption(this.storage.gpLaps, 1);
+      saveStorage(this.storage);
+    } else if (id === 'prev_gp_laps') {
+      this.storage.gpLaps = cycleLapOption(this.storage.gpLaps, -1);
+      saveStorage(this.storage);
+    } else if (id === 'toggle_qualifying') {
+      this.storage.qualifyingEnabled = !this.storage.qualifyingEnabled;
+      saveStorage(this.storage);
     } else if (id === 'toggle_ta_laps') {
-      this.storage.timeAttackLaps = this.storage.timeAttackLaps === 10 ? 5 : 10;
+      this.storage.timeAttackLaps = cycleLapOption(this.storage.timeAttackLaps, 1);
       saveStorage(this.storage);
     } else if (id === 'res_next') {
       const cupIndices = getCupTrackIndices(this.gpCup);
       if (this.cupStepIndex < cupIndices.length - 1) {
         this.cupStepIndex += 1;
-        this.beginPreRound();
+        this.beginRoundFromStart();
       } else {
         this.setScreen('podium');
         this.audio.startBgm('results');
@@ -721,6 +753,40 @@ export class GameEngine {
     const p = getSelectedPlayer(this.storage);
     updatePlayerSlot(this.storage, p.id, { name: this.editingName || p.name });
     this.isTypingName = false;
+  }
+
+  private beginRoundFromStart(): void {
+    const useQualifying =
+      this.mode !== 'timeattack' && this.storage.qualifyingEnabled;
+    this.sessionPhase = useQualifying ? 'qualifying' : 'final';
+    this.qualifyingOrderIds = [];
+    this.beginPreRound();
+  }
+
+  private finalizeQualifyingSession(skippedEarly: boolean): void {
+    const geom = this.getCurrentGeometry();
+    const playerSlot = getSelectedPlayer(this.storage);
+    if (skippedEarly) {
+      const spec = CLASS_SPECS[playerSlot.ccClass];
+      for (const k of this.karts) {
+        if (!k.isPlayer && k.bestLapMs === null) {
+          const cpuSpd =
+            spec.baseTopSpeed *
+            spec.cpuSpeedScale *
+            Math.min(1.03, k.aiBaseSkill * 1.03) *
+            k.character.topSpeedMod *
+            0.88;
+          k.bestLapMs = Math.round((geom.totalLength / Math.max(80, cpuSpd)) * 1000);
+        }
+      }
+    }
+    updateQualifyingRanks(this.karts, geom);
+    this.qualifyingOrderIds = [...this.karts]
+      .sort((a, b) => a.rank - b.rank)
+      .map((k) => k.id);
+    this.stopRaceAudioContinuous();
+    this.audio.startBgm('results');
+    this.setScreen('qual_results');
   }
 
   private beginPreRound(): void {
@@ -761,7 +827,6 @@ export class GameEngine {
       this.p2CharacterId === p1Char.id ? otherChars[0].id : this.p2CharacterId,
     );
 
-    const karts: KartState[] = [];
     const p0 = geom.samples[0];
     const t0 = geom.tangents[0];
     const n0 = geom.normals[0];
@@ -769,30 +834,96 @@ export class GameEngine {
 
     const cpuSkillTiers = [0.91, 0.94, 0.97, 0.99];
 
-    const makeKart = (
-      id: string,
-      name: string,
-      char: typeof p1Char,
-      isPlayer: boolean,
-      playerIndex: 0 | 1 | -1,
-      gridIdx: number,
+    interface RacerEntry {
+      id: string;
+      name: string;
+      char: typeof p1Char;
+      isPlayer: boolean;
+      playerIndex: 0 | 1 | -1;
+      skillTierIdx: number;
+    }
+
+    const roster: RacerEntry[] = [];
+    if (this.mode === 'timeattack') {
+      roster.push({
+        id: 'p1',
+        name: playerSlot.name,
+        char: p1Char,
+        isPlayer: true,
+        playerIndex: 0,
+        skillTierIdx: 3,
+      });
+    } else if (this.mode === 'versus_2p') {
+      const cpuChars = CHARACTERS.filter((c) => c.id !== p1Char.id && c.id !== p2Char.id);
+      cpuChars.forEach((c, idx) => {
+        roster.push({
+          id: `cpu_${idx}`,
+          name: c.name,
+          char: c,
+          isPlayer: false,
+          playerIndex: -1,
+          skillTierIdx: idx,
+        });
+      });
+      roster.push({
+        id: 'p2',
+        name: 'PLAYER 2',
+        char: p2Char,
+        isPlayer: true,
+        playerIndex: 1,
+        skillTierIdx: 3,
+      });
+      roster.push({
+        id: 'p1',
+        name: playerSlot.name,
+        char: p1Char,
+        isPlayer: true,
+        playerIndex: 0,
+        skillTierIdx: 3,
+      });
+    } else {
+      otherChars.forEach((c, idx) => {
+        roster.push({
+          id: `cpu_${idx}`,
+          name: c.name,
+          char: c,
+          isPlayer: false,
+          playerIndex: -1,
+          skillTierIdx: idx,
+        });
+      });
+      roster.push({
+        id: 'p1',
+        name: playerSlot.name,
+        char: p1Char,
+        isPlayer: true,
+        playerIndex: 0,
+        skillTierIdx: 3,
+      });
+    }
+
+    const makeBaseKart = (
+      entry: RacerEntry,
+      x: number,
+      y: number,
+      heading: number,
+      lap: number,
+      nextWaypoint: number,
+      rank: number,
+      lateralOffset: number,
     ): KartState => {
-      const row = Math.floor(gridIdx / 2);
-      const col = gridIdx % 2 === 0 ? -1 : 1;
-      const backDist = 28 + row * 42;
-      const sideOffset = col * 22;
-      const baseSkill = cpuSkillTiers[gridIdx % cpuSkillTiers.length];
+      const baseSkill = cpuSkillTiers[entry.skillTierIdx % cpuSkillTiers.length];
       return {
-        id,
-        name,
-        character: char,
-        isPlayer,
-        playerIndex,
-        x: p0.x - t0.x * backDist + n0.x * sideOffset,
-        y: p0.y - t0.y * backDist + n0.y * sideOffset,
+        id: entry.id,
+        name: entry.name,
+        character: entry.char,
+        isPlayer: entry.isPlayer,
+        playerIndex: entry.playerIndex,
+        x,
+        y,
         vx: 0,
         vy: 0,
-        heading: startHeading,
+        heading,
         steerInput: 0,
         speed: 0,
         zOffset: 0,
@@ -808,19 +939,19 @@ export class GameEngine {
         driftCharge: 0,
         boostTimer: 0,
         boostStrength: 1.0,
-        lap: 1,
-        nextWaypoint: 1,
+        lap,
+        nextWaypoint,
         passedHalfway: false,
         finished: false,
         finishTimeMs: 0,
         currentLapStartMs: 0,
         lapTimesMs: [],
         bestLapMs: null,
-        rank: gridIdx + 1,
+        rank,
         rankPopupTimer: 0,
-        rankPopupValue: gridIdx + 1,
-        aiLateralOffset: sideOffset * 0.5,
-        aiTargetOffset: sideOffset * 0.5,
+        rankPopupValue: rank,
+        aiLateralOffset: lateralOffset,
+        aiTargetOffset: lateralOffset,
         aiBaseSkill: baseSkill,
         aiSkill: baseSkill,
         hitFlashTimer: 0,
@@ -828,20 +959,81 @@ export class GameEngine {
       };
     };
 
-    if (this.mode === 'timeattack') {
-      karts.push(makeKart('p1', playerSlot.name, p1Char, true, 0, 0));
-    } else if (this.mode === 'versus_2p') {
-      const cpuChars = CHARACTERS.filter((c) => c.id !== p1Char.id && c.id !== p2Char.id);
-      cpuChars.forEach((c, idx) => {
-        karts.push(makeKart(`cpu_${idx}`, c.name, c, false, -1, idx));
+    const karts: KartState[] = [];
+
+    if (this.sessionPhase === 'qualifying') {
+      // Qualifying Mode: players start just behind the control line on an Out-Lap (lap = 0 -> crosses line immediately for Timed Lap 1),
+      // while CPU rivals are staggered evenly around the course on Out-Laps!
+      const m = geom.samples.length;
+      const numWp = geom.waypoints.length;
+      let cpuOrder = 0;
+      roster.forEach((entry, idx) => {
+        if (entry.isPlayer) {
+          const isP2 = entry.playerIndex === 1;
+          const backDist = isP2 ? 62 : 46;
+          const sideOffset = isP2 ? 18 : roster.some((r) => r.playerIndex === 1) ? -18 : 0;
+          karts.push(
+            makeBaseKart(
+              entry,
+              p0.x - t0.x * backDist + n0.x * sideOffset,
+              p0.y - t0.y * backDist + n0.y * sideOffset,
+              startHeading,
+              0,
+              0,
+              idx + 1,
+              0,
+            ),
+          );
+        } else {
+          const ratio = 0.8 - cpuOrder * 0.16;
+          cpuOrder += 1;
+          const sIdx = ((Math.floor(ratio * m) % m) + m) % m;
+          const sp = geom.samples[sIdx];
+          const st = geom.tangents[sIdx];
+          const wpIdx = (Math.floor(ratio * numWp) + 1) % numWp;
+          karts.push(
+            makeBaseKart(
+              entry,
+              sp.x,
+              sp.y,
+              Math.atan2(st.y, st.x),
+              0,
+              wpIdx,
+              idx + 1,
+              0,
+            ),
+          );
+        }
       });
-      karts.push(makeKart('p2', 'PLAYER 2', p2Char, true, 1, 3));
-      karts.push(makeKart('p1', playerSlot.name, p1Char, true, 0, 4));
     } else {
-      otherChars.forEach((c, idx) => {
-        karts.push(makeKart(`cpu_${idx}`, c.name, c, false, -1, idx));
+      // Final Race (or Time Attack): order starting grid by Qualifying results if available!
+      const orderedRoster = [...roster];
+      if (this.qualifyingOrderIds.length > 0) {
+        orderedRoster.sort((a, b) => {
+          const ia = this.qualifyingOrderIds.indexOf(a.id);
+          const ib = this.qualifyingOrderIds.indexOf(b.id);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+      }
+
+      orderedRoster.forEach((entry, gridIdx) => {
+        const row = Math.floor(gridIdx / 2);
+        const col = gridIdx % 2 === 0 ? -1 : 1;
+        const backDist = 26 + row * 42 + (gridIdx % 2) * 12;
+        const sideOffset = orderedRoster.length === 1 ? 0 : col * 22;
+        karts.push(
+          makeBaseKart(
+            entry,
+            p0.x - t0.x * backDist + n0.x * sideOffset,
+            p0.y - t0.y * backDist + n0.y * sideOffset,
+            startHeading,
+            1,
+            1,
+            gridIdx + 1,
+            sideOffset * 0.5,
+          ),
+        );
       });
-      karts.push(makeKart('p1', playerSlot.name, p1Char, true, 0, 4));
     }
 
     this.karts = karts;
@@ -1127,7 +1319,15 @@ export class GameEngine {
       onBoost: (kart: KartState, level: 1 | 2) => {
         if (kart.isPlayer) this.audio.playBoost(level);
       },
-      onLapComplete: (kart: KartState, lapTimeMs: number) => {
+      onOutLapCrossed: (kart: KartState) => {
+        if (this.sessionPhase === 'qualifying' && kart.isPlayer && kart.playerIndex === 0) {
+          this.bannerText = 'TIME ATTACK!';
+          this.bannerTimer = 0.85;
+          this.bannerSpeedLines = false;
+          this.audio.playLap();
+        }
+      },
+      onLapComplete: (kart: KartState, lapTimeMs: number, crossTimeMs: number) => {
         const isTrackBest =
           kart.isPlayer &&
           recordLapBest(this.storage, geom.def.id, lapTimeMs, playerSlot).isNewTrackBest;
@@ -1141,10 +1341,26 @@ export class GameEngine {
         this.best8.sort((a, b) => a.timeMs - b.timeMs);
         if (this.best8.length > 8) this.best8.length = 8;
 
+        if (this.sessionPhase === 'qualifying') {
+          updateQualifyingRanks(this.karts, geom);
+          kart.rankPopupValue = kart.rank;
+          if (kart.isPlayer && kart.playerIndex === 0) {
+            if (kart.rank === 1 && kart.bestLapMs === lapTimeMs) {
+              this.bannerText = 'POLE TIME!!';
+              this.bannerTimer = 1.15;
+              this.bannerSpeedLines = true;
+              this.audio.playFinalLap();
+            } else {
+              this.audio.playLap();
+            }
+          }
+          return;
+        }
+
         if (kart.isPlayer && kart.playerIndex === 0) {
           if (kart.lap > geom.def.laps) {
             kart.finished = true;
-            kart.finishTimeMs = this.raceElapsedMs;
+            kart.finishTimeMs = crossTimeMs;
             this.bannerText = 'GOAL';
             this.bannerTimer = 2.2;
             this.bannerSpeedLines = true;
@@ -1161,22 +1377,23 @@ export class GameEngine {
           }
         } else if (kart.lap > geom.def.laps) {
           kart.finished = true;
-          kart.finishTimeMs = this.raceElapsedMs;
+          kart.finishTimeMs = crossTimeMs;
         }
       },
     };
 
+    const isQual = this.sessionPhase === 'qualifying';
     for (const kart of this.karts) {
       let ctrl: KartControlInput;
       if (kart.finished) {
-        ctrl = computeCpuInput(kart, this.karts, geom, dt);
+        ctrl = computeCpuInput(kart, this.karts, geom, dt, isQual);
         ctrl.throttle *= 0.65;
       } else if (kart.isPlayer && kart.playerIndex === 0) {
         ctrl = this.getPlayer1Input(kart);
       } else if (kart.isPlayer && kart.playerIndex === 1) {
         ctrl = this.getPlayer2Input();
       } else {
-        ctrl = computeCpuInput(kart, this.karts, geom, dt);
+        ctrl = computeCpuInput(kart, this.karts, geom, dt, isQual);
       }
 
       stepKartPhysics(
@@ -1192,8 +1409,22 @@ export class GameEngine {
       );
     }
 
-    resolveKartCollisions(this.karts, this.particles, callbacks);
-    updateRaceRanks(this.karts, geom);
+    if (isQual) {
+      updateQualifyingRanks(this.karts, geom);
+      if (this.finishDelayTimer < 0 && this.raceElapsedMs >= GameEngine.QUALIFYING_DURATION_MS) {
+        for (const k of this.karts) {
+          k.finished = true;
+        }
+        this.bannerText = 'TIME UP!!';
+        this.bannerTimer = 1.7;
+        this.bannerSpeedLines = false;
+        this.finishDelayTimer = 1.5;
+        this.audio.playGoal();
+      }
+    } else {
+      resolveKartCollisions(this.karts, this.particles, callbacks);
+      updateRaceRanks(this.karts, geom);
+    }
 
     const p1 = this.karts.find((k) => k.isPlayer && k.playerIndex === 0);
     if (p1) {
@@ -1218,9 +1449,13 @@ export class GameEngine {
     if (this.finishDelayTimer > 0) {
       this.finishDelayTimer -= dt;
       if (this.finishDelayTimer <= 0) {
-        this.stopRaceAudioContinuous();
-        this.audio.startBgm('results');
-        this.setScreen('results');
+        if (this.sessionPhase === 'qualifying') {
+          this.finalizeQualifyingSession(false);
+        } else {
+          this.stopRaceAudioContinuous();
+          this.audio.startBgm('results');
+          this.setScreen('results');
+        }
       }
     }
   }
@@ -1231,6 +1466,9 @@ export class GameEngine {
       screen: this.screen,
       mode: this.mode,
       gpCup: this.gpCup,
+      sessionPhase: this.sessionPhase,
+      qualifyingDurationMs: GameEngine.QUALIFYING_DURATION_MS,
+      qualifyingOrderIds: this.qualifyingOrderIds,
       geom: this.getCurrentGeometry(),
       karts: this.karts,
       particles: this.particles,

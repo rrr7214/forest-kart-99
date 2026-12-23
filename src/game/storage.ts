@@ -1,4 +1,16 @@
-import { CcClass, ControlScheme, PlayerSlot, StorageData, TrackBestRecord } from '../types';
+import { CcClass, ControlScheme, PlayerSlot, RaceLapOption, StorageData, TrackBestRecord } from '../types';
+
+export const LAP_OPTIONS: RaceLapOption[] = [3, 5, 7, 10, 15];
+
+function sanitizeLapOption(val: unknown, fallback: RaceLapOption = 10): RaceLapOption {
+  return LAP_OPTIONS.includes(val as RaceLapOption) ? (val as RaceLapOption) : fallback;
+}
+
+export function cycleLapOption(current: RaceLapOption, delta: 1 | -1 = 1): RaceLapOption {
+  const idx = LAP_OPTIONS.indexOf(current);
+  const base = idx >= 0 ? idx : LAP_OPTIONS.indexOf(10);
+  return LAP_OPTIONS[(base + delta + LAP_OPTIONS.length) % LAP_OPTIONS.length];
+}
 
 const STORAGE_KEY = 'forest_kart_99_save_v1';
 
@@ -20,6 +32,8 @@ function createDefaultStorage(): StorageData {
     trackBests: {},
     controlScheme: 'keyboard',
     muted: false,
+    gpLaps: 10,
+    qualifyingEnabled: false,
     timeAttackLaps: 10,
   };
 }
@@ -41,7 +55,9 @@ export function loadStorage(): StorageData {
       trackBests: parsed.trackBests ?? {},
       controlScheme: parsed.controlScheme === 'mouse' ? 'mouse' : 'keyboard',
       muted: Boolean(parsed.muted),
-      timeAttackLaps: parsed.timeAttackLaps === 5 ? 5 : 10,
+      gpLaps: sanitizeLapOption(parsed.gpLaps, 10),
+      qualifyingEnabled: Boolean(parsed.qualifyingEnabled),
+      timeAttackLaps: sanitizeLapOption(parsed.timeAttackLaps, 10),
     };
   } catch {
     return createDefaultStorage();

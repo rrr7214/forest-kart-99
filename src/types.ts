@@ -2,6 +2,10 @@ export type GameMode = 'grandprix' | 'versus_cpu' | 'versus_2p' | 'timeattack';
 
 export type GpCup = 'forest_cup' | 'starlight_cup' | 'all_cup';
 
+export type RaceSessionPhase = 'qualifying' | 'final';
+
+export type RaceLapOption = 3 | 5 | 7 | 10 | 15;
+
 export type ScreenState =
   | 'title'
   | 'entry'
@@ -9,6 +13,7 @@ export type ScreenState =
   | 'pre_round'
   | 'racing'
   | 'paused'
+  | 'qual_results'
   | 'results'
   | 'podium';
 
@@ -209,7 +214,9 @@ export interface StorageData {
   trackBests: Record<string, TrackBestRecord>;
   controlScheme: ControlScheme;
   muted: boolean;
-  timeAttackLaps: 5 | 10;
+  gpLaps: RaceLapOption;
+  qualifyingEnabled: boolean;
+  timeAttackLaps: RaceLapOption;
 }
 
 export interface InputState {

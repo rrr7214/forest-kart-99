@@ -42,7 +42,8 @@ export interface PhysicsCallbacks {
   onWallHit?: (kart: KartState, intensity: number) => void;
   onTireHit?: (kart: KartState, intensity: number) => void;
   onKartHit?: (a: KartState, b: KartState, intensity: number) => void;
-  onLapComplete?: (kart: KartState, lapTimeMs: number) => void;
+  onLapComplete?: (kart: KartState, lapTimeMs: number, crossTimeMs: number) => void;
+  onOutLapCrossed?: (kart: KartState) => void;
   onMoundBounce?: (kart: KartState) => void;
   onHop?: (kart: KartState) => void;
   onBoost?: (kart: KartState, level: 1 | 2) => void;
@@ -563,11 +564,14 @@ export function stepKartPhysics(
     }
   }
 
-  updateWaypointProgress(kart, geom, raceElapsedMs, callbacks);
+  updateWaypointProgress(kart, prevX, prevY, dt, geom, raceElapsedMs, callbacks);
 }
 
 function updateWaypointProgress(
   kart: KartState,
+  prevX: number,
+  prevY: number,
+  dt: number,
   geom: TrackGeometry,
   raceElapsedMs: number,
   callbacks: PhysicsCallbacks,
@@ -575,6 +579,52 @@ function updateWaypointProgress(
   if (kart.finished) return;
   const wps = geom.waypoints;
   const numWp = wps.length;
+
+  // Control line (waypoint 0 === geom.samples[0]): update lap ONLY when actually crossing the line plane (along >= 0)!
+  if (kart.nextWaypoint === 0) {
+    const p0 = geom.samples[0];
+    const t0 = geom.tangents[0];
+    const n0 = geom.normals[0];
+    const dx = kart.x - p0.x;
+    const dy = kart.y - p0.y;
+    const along = dx * t0.x + dy * t0.y;
+    const lateral = Math.abs(dx * n0.x + dy * n0.y);
+
+    if (along >= 0 && along < 120 && lateral <= geom.def.trackWidth * 0.95) {
+      const prevAlong = (prevX - p0.x) * t0.x + (prevY - p0.y) * t0.y;
+      let crossMs = raceElapsedMs;
+      if (prevAlong < 0 && along > prevAlong) {
+        const frac = -prevAlong / (along - prevAlong);
+        crossMs = Math.max(0, raceElapsedMs - (1 - frac) * dt * 1000);
+      }
+
+      if (kart.lap === 0) {
+        // Qualifying Out-Lap crossed control line -> start Timed Flying Lap 1!
+        kart.lap = 1;
+        kart.passedHalfway = false;
+        kart.currentLapStartMs = crossMs;
+        kart.nextWaypoint = 1;
+        callbacks.onOutLapCrossed?.(kart);
+      } else if (kart.passedHalfway) {
+        kart.passedHalfway = false;
+        kart.nextWaypoint = 1;
+        const lapTimeMs = Math.max(500, crossMs - kart.currentLapStartMs);
+        kart.lapTimesMs.push(lapTimeMs);
+        if (kart.bestLapMs === null || lapTimeMs < kart.bestLapMs) {
+          kart.bestLapMs = lapTimeMs;
+        }
+        kart.currentLapStartMs = crossMs;
+        kart.lap += 1;
+        kart.rankPopupTimer = 1.3;
+        kart.rankPopupValue = kart.rank;
+        callbacks.onLapComplete?.(kart, lapTimeMs, crossMs);
+      } else {
+        kart.nextWaypoint = 1;
+      }
+    }
+    return;
+  }
+
   const targetWp = wps[kart.nextWaypoint];
   const dist = Math.hypot(kart.x - targetWp.x, kart.y - targetWp.y);
 
@@ -584,22 +634,7 @@ function updateWaypointProgress(
     if (reachedIdx >= Math.floor(numWp * 0.45)) {
       kart.passedHalfway = true;
     }
-
     kart.nextWaypoint = (reachedIdx + 1) % numWp;
-
-    if (reachedIdx === 0 && kart.passedHalfway) {
-      kart.passedHalfway = false;
-      const lapTimeMs = Math.max(500, raceElapsedMs - kart.currentLapStartMs);
-      kart.lapTimesMs.push(lapTimeMs);
-      if (kart.bestLapMs === null || lapTimeMs < kart.bestLapMs) {
-        kart.bestLapMs = lapTimeMs;
-      }
-      kart.currentLapStartMs = raceElapsedMs;
-      kart.lap += 1;
-      kart.rankPopupTimer = 1.3;
-      kart.rankPopupValue = kart.rank;
-      callbacks.onLapComplete?.(kart, lapTimeMs);
-    }
   }
 }
 
@@ -678,6 +713,10 @@ export function computeKartProgressScore(kart: KartState, geom: TrackGeometry): 
     return 1_000_000_000 - kart.finishTimeMs;
   }
   const numWp = geom.waypoints.length;
+  if (kart.lap === 0) {
+    const sampleIdx = kart.lastSampleIndex ?? findNearestTrackPoint(geom, kart.x, kart.y).sampleIndex;
+    return -numWp * 1000 + (sampleIdx / Math.max(1, geom.samples.length)) * numWp * 1000;
+  }
   const wpCompleted = kart.nextWaypoint === 0 ? numWp - 1 : kart.nextWaypoint - 1;
   const target = geom.waypoints[kart.nextWaypoint];
   const distToNext = Math.min(999, Math.hypot(kart.x - target.x, kart.y - target.y));
@@ -688,6 +727,24 @@ export function updateRaceRanks(karts: KartState[], geom: TrackGeometry): void {
   const sorted = [...karts].sort(
     (a, b) => computeKartProgressScore(b, geom) - computeKartProgressScore(a, geom),
   );
+  sorted.forEach((k, idx) => {
+    k.rank = idx + 1;
+  });
+}
+
+export function compareQualifyingKarts(a: KartState, b: KartState, geom: TrackGeometry): number {
+  if (a.bestLapMs !== null && b.bestLapMs !== null) {
+    if (a.bestLapMs !== b.bestLapMs) return a.bestLapMs - b.bestLapMs;
+  } else if (a.bestLapMs !== null) {
+    return -1;
+  } else if (b.bestLapMs !== null) {
+    return 1;
+  }
+  return computeKartProgressScore(b, geom) - computeKartProgressScore(a, geom);
+}
+
+export function updateQualifyingRanks(karts: KartState[], geom: TrackGeometry): void {
+  const sorted = [...karts].sort((a, b) => compareQualifyingKarts(a, b, geom));
   sorted.forEach((k, idx) => {
     k.rank = idx + 1;
   });
